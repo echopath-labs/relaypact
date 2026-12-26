@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 const CANONICAL_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 const PROJECT_NAME = "relaypact";
 const PROJECT_DISPLAY_NAME = "RelayPact";
-const PROJECT_VERSION = "0.3.8";
-const PROJECT_RELEASE_STATE = "versioned";
-const LATEST_PUBLISHED_VERSION = "0.3.7";
+const PROJECT_VERSION = "0.3.9";
+const PROJECT_RELEASE_STATE = "candidate";
+const LATEST_PUBLISHED_VERSION = "0.3.8";
 const PROJECT_LICENSE = "Apache-2.0";
 const PROJECT_REPOSITORY = "https://github.com/echopath-labs/relaypact";
 const PROJECT_MARKETPLACE = "relaypact-local";
@@ -247,7 +247,20 @@ async function validateProjectOnboarding(root, errors) {
       `cd relaypact-v${installVersion}`,
       `if(p.version!=="${installVersion}"||q.version!==p.version) process.exit(1)`
     ], relative, errors);
+    const installSections = (files[relative] ?? "").split(/(?=^#{1,6} )/mu)
+      .filter((section) => section.includes(`git clone --branch v${installVersion}`));
+    if (installSections.length === 0 || installSections.some((section) => {
+      const releaseGate = section.indexOf(`${PROJECT_REPOSITORY}/releases/tag/v${installVersion})`);
+      return releaseGate < 0 || releaseGate > section.indexOf(`git clone --branch v${installVersion}`);
+    })) {
+      errors.push(`${relative} must put the Release availability precondition before installation commands in each install section.`);
+    }
   }
+  requireText((files["SECURITY.md"] ?? "").replace(/\s+/gu, " "), [
+    `releases/tag/v${PROJECT_VERSION}) is visible, that supported release remains v${LATEST_PUBLISHED_VERSION}.`,
+    `Once v${PROJECT_VERSION} is published, support moves to the latest published \`0.3.x\` release.`
+  ], "SECURITY.md", errors);
+  const checklist = files["RELEASING.md"] ?? "";
   if (PROJECT_RELEASE_STATE === "candidate") {
     requireText(files["README.md"], [`Latest published release: **v${installVersion}**`], "README.md", errors);
     requireText(files["README.zh-CN.md"], [`最新已发布版本：**v${installVersion}**`], "README.zh-CN.md", errors);
@@ -266,20 +279,17 @@ async function validateProjectOnboarding(root, errors) {
       `\`v${PROJECT_VERSION}\` 尚未发布`
     ], "README.zh-CN.md", errors);
     requireText(files["CHANGELOG.md"], [`## [${PROJECT_VERSION}] - Unreleased - Release`], "CHANGELOG.md", errors);
+    requireText(checklist, [
+      `The checked-in state is a ${PROJECT_VERSION} source candidate.`,
+      "The release date is intentionally unset."
+    ], "RELEASING.md", errors);
+    forbidText(checklist, [`The checked-in metadata describes ${PROJECT_VERSION} Release, dated`], "RELEASING.md", errors);
   } else if (PROJECT_RELEASE_STATE === "versioned") {
     requireText(files["README.md"], [`Release target: **v${PROJECT_VERSION}**`], "README.md", errors);
     requireText(files["README.zh-CN.md"], [`安装目标版本：**v${PROJECT_VERSION}**`], "README.zh-CN.md", errors);
     for (const relative of candidateOnboardingFiles) {
       const text = files[relative] ?? "";
-      const installSections = text.split(/(?=^#{1,6} )/mu)
-        .filter((section) => section.includes(`git clone --branch v${PROJECT_VERSION}`));
-      if (installSections.length === 0 || installSections.some((section) => {
-        const releaseGate = section.indexOf(`releases/tag/v${PROJECT_VERSION}`);
-        return releaseGate < 0 || releaseGate > section.indexOf(`git clone --branch v${PROJECT_VERSION}`);
-      })) {
-        errors.push(`${relative} must put the Release availability precondition before installation commands in each install section.`);
-      }
-      if (/unreleased|not a published\s+release|does not include these candidate changes|not part of the v0\.3\.8 installation|only in reviewed source|尚未发布|尚未包含|不包含在下文安装|不包含这些候选改动/iu.test(text)) {
+      if (/unreleased|not a published\s+release|does not include these candidate changes|not part of the v[\d.]+ installation|only in reviewed source|尚未发布|尚未包含|不包含在下文安装|不包含这些候选改动/iu.test(text)) {
         errors.push(`${relative} must not retain candidate-only release status.`);
       }
       if (/latest published release|最新已发布版本/iu.test(files[relative] ?? "")) {
@@ -300,16 +310,12 @@ async function validateProjectOnboarding(root, errors) {
       `[${PROJECT_VERSION}]: https://github.com/echopath-labs/relaypact/compare/v${LATEST_PUBLISHED_VERSION}...v${PROJECT_VERSION}`
     ], "CHANGELOG.md", errors);
     const currentChangelog = (files["CHANGELOG.md"] ?? "").split(`## [${PROJECT_VERSION}]`)[1]?.split("\n## [")[0] ?? "";
-    if (/unreleased|source candidate|latest published release remains|no v0\.3\.8 tag/iu.test(currentChangelog)) {
+    if (/unreleased|source candidate|latest published release remains|no v[\d.]+ tag/iu.test(currentChangelog)) {
       errors.push("CHANGELOG.md must not retain candidate-only status in the current release section.");
     }
-    requireText((files["SECURITY.md"] ?? "").replace(/\s+/gu, " "), [
-      `releases/tag/v${PROJECT_VERSION}) is visible, that supported release remains v${LATEST_PUBLISHED_VERSION}.`,
-      `Once v${PROJECT_VERSION} is published, support moves to the latest published \`0.3.x\` release.`
-    ], "SECURITY.md", errors);
-    const checklist = files["RELEASING.md"] ?? "";
-    if (!/The checked-in metadata describes 0\.3\.8 Release, dated \d{4}-\d{2}-\d{2}\./u.test(checklist)
-        || /The checked-in state is a 0\.3\.8 source candidate|is intentionally unset/u.test(checklist)) {
+    const checklistDate = checklist.split(`The checked-in metadata describes ${PROJECT_VERSION} Release, dated `)[1]
+      ?.match(/^(\d{4}-\d{2}-\d{2})\./u)?.[1];
+    if (!checklistDate || /The checked-in state is a [\d.]+ source candidate|is intentionally unset/u.test(checklist)) {
       errors.push("RELEASING.md must describe the dated versioned current state.");
     }
     const heading = files["CHANGELOG.md"]?.split("\n").find((line) => line.startsWith(`## [${PROJECT_VERSION}]`));
@@ -317,7 +323,6 @@ async function validateProjectOnboarding(root, errors) {
       errors.push("CHANGELOG.md must include the dated Release heading.");
     }
     const changelogDate = heading?.match(/ - (\d{4}-\d{2}-\d{2}) - Release$/u)?.[1];
-    const checklistDate = checklist.match(/The checked-in metadata describes 0\.3\.8 Release, dated (\d{4}-\d{2}-\d{2})\./u)?.[1];
     if (changelogDate && checklistDate && changelogDate !== checklistDate) {
       errors.push("RELEASING.md and CHANGELOG.md release dates must agree.");
     }
@@ -344,6 +349,24 @@ async function validateProjectOnboarding(root, errors) {
     }
   } catch (error) {
     errors.push(`package.json is missing or invalid JSON: ${error.message}`);
+  }
+}
+
+async function validateLockVersions(root, entries, errors) {
+  try {
+    const lock = JSON.parse(await readFile(path.join(root, "package-lock.json"), "utf8"));
+    if (lock.version !== PROJECT_VERSION || lock.packages?.[""]?.version !== PROJECT_VERSION) {
+      errors.push(`package-lock.json root versions must match ${PROJECT_VERSION}.`);
+    }
+    for (const { relative } of entries) {
+      if (!/^packages\/[^/]+\/package\.json$/u.test(relative)) continue;
+      const workspace = path.posix.dirname(relative);
+      if (lock.packages?.[workspace]?.version !== PROJECT_VERSION) {
+        errors.push(`package-lock.json ${workspace} version must match ${PROJECT_VERSION}.`);
+      }
+    }
+  } catch (error) {
+    errors.push(`package-lock.json is missing or invalid JSON: ${error.message}`);
   }
 }
 
@@ -465,6 +488,7 @@ export async function validatePackage(root) {
   }
 
   const entries = await walk(resolvedRoot);
+  await validateLockVersions(resolvedRoot, entries, errors);
   await validateMarkdownLinks(resolvedRoot, entries, errors);
   for (const item of entries) {
     const normalizedPath = item.relative.toLowerCase();

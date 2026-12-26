@@ -1,6 +1,6 @@
 # Release Checklist
 
-This checklist prepares a human-authorized `0.3.8` GitHub Release. It
+This checklist prepares the `0.3.9` GitHub Release candidate for review. It
 does not authorize a commit, remote change, push, tag, GitHub release, npm
 publish, or deployment.
 
@@ -38,14 +38,11 @@ The candidate `LICENSE` must contain the reviewed Apache License 2.0 text,
 `plugin.json`, both README language entries, and contribution guidance must use
 the exact SPDX identifier `Apache-2.0`. License drift is a release blocker.
 
-## 0.3.8 release-time documentation closeout
+## 0.3.9 release-time documentation closeout
 
-The checked-in metadata describes 0.3.8 Release, dated 2026-10-27.
-This is the proposed documentation date; reconfirm it and update both this
-checklist and CHANGELOG before publication if the authorized release date changes.
-The release process merges reviewed documentation before publishing the tag
-and ordinary GitHub Release. Confirm both remote objects exist before treating the
-version as installable; metadata alone does not establish publication.
+The checked-in state is a 0.3.9 source candidate. The release date is intentionally unset.
+The package and plugin metadata report 0.3.9. Keep v0.3.8 as the installation
+and security support target until the official release is available.
 Merge the reviewed preparation PR before closing out the release documents.
 Then merge the reviewed release-documentation PR before tagging its verified main
 commit. Release metadata describes that version; installation still requires a
@@ -60,18 +57,18 @@ visible official tag and GitHub Release.
    integration. Preparation alone does not grant these operations.
 4. Prepare one scoped versioned-documentation commit:
    - Set PROJECT_RELEASE_STATE in scripts/validate-package.mjs to versioned;
-     set PROJECT_VERSION to 0.3.8 and the previous published version at 0.3.7.
+     keep PROJECT_VERSION at 0.3.9 and LATEST_PUBLISHED_VERSION at 0.3.8.
    - Update README.md, README.zh-CN.md, docs/agent-quickstart.md,
      docs/agent-quickstart.zh-CN.md and docs/manual-configuration.md to name
-     v0.3.8 as the installation target, require a visible official GitHub Release
+     v0.3.9 as the installation target, require a visible official GitHub Release
      before running install commands, and verify the peeled
-     v0.3.8^{} commit. Remove candidate-only statements and the guidance caveat
-     that applies to the older installation; retain explicitly historical notes.
-   - Date the 0.3.8 changelog entry and add its comparison link.
+     v0.3.9^{} commit. Remove the candidate notices about Codex recovery and
+     metrics. Retain historical notes about older tasks.
+   - Date the 0.3.9 changelog entry and add its comparison link.
    - Versioned documentation is not a publication announcement. Do not label
-     v0.3.8 as latest published before the remote tag and Release exist.
+     v0.3.9 as latest published before the remote tag and Release exist.
      If publication fails after merge, installation must stop at the Release
-     availability precondition; the previous v0.3.7 remains the fallback.
+     availability precondition; the previous v0.3.8 remains the fallback.
    - Update this checklist's current-state paragraph and version-sensitive
      validation fixtures so the release itself does not retain a stale
      candidate-state description. Keep route status and known limits accurate.
@@ -82,8 +79,8 @@ visible official tag and GitHub Release.
    reviewed PR before creating the release tag, then verify the merged main tree
    matches the reviewed content and its post-merge CI passes. Earlier main CI is
    not final release-candidate CI.
-6. Under the explicit remote authorization, create the annotated v0.3.8 tag at
-   that verified merged main commit, push only the approved tag and create a
+6. Under the explicit remote authorization, create the annotated v0.3.9 tag at
+   that verified merged main commit, push only the approved tag and create an
    ordinary GitHub Release. Verify the peeled tag and the visible GitHub Release.
 7. Recheck main, tag identity, Release visibility, bilingual links and install
    commands. Record the resulting commit identities and post-integration CI.
@@ -113,7 +110,7 @@ Verify the existing repository gates for each release:
 
 ## Release Positioning
 
-Describe 0.3.8 as an ordinary GitHub Release for practical Host-supervised
+Describe 0.3.9 as an ordinary GitHub Release for practical Host-supervised
 delegation, with Codex as the admitted Host. Continue reviewing and improving
 delegation mechanisms and constraints. Preserve the existing route maturity
 labels independently: Codex-to-Codex remains the active public-preview route;

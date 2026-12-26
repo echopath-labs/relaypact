@@ -32,11 +32,9 @@ RelayPact 会在发送任务前检查该 ID，并作为唯一 `--model` 参数�
 
 ## 发布状态
 
-v0.3.8 的发布目标是面向 Host 监督下实际委派工作的普通 GitHub Release。委派机制与约束
-将继续通过审核与实践优化。产品发布状态与各适配路线的成熟度分别标注。
+> **0.3.9 Release source candidate**（候选源码）。`v0.3.9` 尚未发布。[Codex 归档恢复和执行指标修复](CHANGELOG.md) 仅包含在这份候选源码中。
 
-- 源码包元数据：**0.3.8**。
-- 安装目标版本：**v0.3.8**。
+- 最新已发布版本：**v0.3.8**。
 - 支持状态：`codex-codex` 是 `public-preview`；`codex-pi` 保持
   `experimental`、inactive；`codex-cursor` 已包含源码，但仍是
   `experimental`，且不在根 Plugin 中激活。WorkBuddy 两版同样为显式选择的实验性乙方。
@@ -66,13 +64,8 @@ Windows。
 
 ## 用 v0.3.8 release 在五分钟内开始
 
-使用版本化 `v0.3.8` tag 完成可复现的 release 安装。安装前确认
-[GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) 已可见；
-包版本元数据或 PR 本身不代表已发布。
-
 安装前必须确认 [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) 已可见。
-若尚不可用，停止这组安装步骤，改用 [v0.3.7](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.7)。
-本文的版本化说明不代表远端发布已经完成。
+若官方发布页不可用，请停止克隆与安装。
 
 把下面的提示词交给一个协调 Codex：
 
@@ -110,7 +103,7 @@ codex plugin list --marketplace relaypact-local --json
 
 ## 安装目标版本
 
-执行本节命令前，确认官方 [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) 已可见；若不可见，请停止并使用 [v0.3.7](https://github.com/echopath-labs/relaypact/tree/v0.3.7)。仅有 tag 不满足安装前提。
+执行本节命令前，确认官方 [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) 已可见。若不可见，请停止安装。
 
 安装目标版本是 `v0.3.8`：
 

@@ -10,7 +10,7 @@ RelayPact 的通用目标是指导 Host 委派与验收。本教程演示安装�
 工具流程。v0.3.8 的 [Host 规约](../skills/relaypact/SKILL.md) 区分通用责任与 CLI
 配置。本教程的候选要到后续获得授权的应用步骤才会写入源码。
 
-当前发布事实：
+> **0.3.9 Release source candidate**（候选源码）。`v0.3.9` 尚未发布。本指南安装的 v0.3.8 暂不包含 Codex 归档恢复和执行指标修复。
 
 - 本指南面向 `v0.3.8`；`v0.1.2` 与 `v0.1.1` 仍可使用。
 - 本指南安装版本化 tag，并验证 peel 后的 commit SHA。
@@ -35,8 +35,7 @@ codex exec --help
 ## 第 1 分钟：安装并验证 v0.3.8 release
 
 安装前必须确认 [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) 已可见。
-若尚不可用，停止这组安装步骤，改用 [v0.3.7](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.7)。
-本文的版本化说明不代表远端发布已经完成。
+若官方发布页不可用，请停止克隆与安装。
 
 把下面的提示词交给协调 Codex：
 

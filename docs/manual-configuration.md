@@ -61,12 +61,13 @@ codex exec --help
 
 ## Release state and version verification
 
+> **0.3.9 Release source candidate**. `v0.3.9` is not released. The Codex retry procedure, signed completion receipts and per-attempt metrics described below require the candidate source. They are unavailable in the v0.3.8 installation.
+
 The installation target is `v0.3.8`. Package and Plugin version fields
 alone are not release identity; verify the official tag's peeled commit.
 
 Before installing, confirm the [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) is visible.
-If unavailable, stop these installation steps and use [v0.3.7](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.7) instead.
-These versioned instructions are not a publication announcement.
+If the official release is unavailable, stop before cloning or installing.
 
 Install and verify the target release only after confirming its availability:
 
