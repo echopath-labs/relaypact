@@ -23,6 +23,10 @@ evidence. Default `doctor` does not load Pi.
 `run-codex`, `correct-codex`, and `decide-codex` load the public-preview
 Codex-to-Codex route. The terminal decision archives evidence but never applies
 the candidate patch to the source repository.
+On failure, read `error.code` from stderr. For `archive_pending` or
+`cleanup_pending` the decision was recorded. Follow the
+[Codex recovery instructions](../../docs/manual-configuration.md#retry-an-interrupted-codex-decision)
+before retrying. Do not start a new execution to repair an archive.
 `run-pi` loads the experimental Codex-to-Pi route explicitly. `support` reads
 sanitized metadata without loading an executor.
 `run-cursor` similarly loads only the experimental Codex-to-Cursor route. Its

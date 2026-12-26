@@ -602,6 +602,102 @@ test("Codex CLI keeps private evidence changed during archive rename and on clea
   assert.deepEqual(await readdir(archiveRoot), [name]);
 });
 
+test("Codex CLI refuses a missing trusted worktree while the archive is still staged", async t => {
+  const { decide, verify, taskRoot, archiveRoot } = await pendingCodex(t, {
+    exposureMode: "trusted-worktree", trustedWorktreeAcknowledged: true
+  });
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = (from, to) => {
+      if (path.basename(String(to)).startsWith("review-")) process.exit(87);
+      return rename(from, to);
+    };
+  `;
+  await assert.rejects(decide({ action: "abandon", preload }), { code: 87 });
+  const marker = JSON.parse(await readFile(path.join(taskRoot, "capsule.json"), "utf8"));
+  for (const dirs of [[marker.gitDir], [marker.capsuleRoot], [marker.capsuleRoot, marker.gitDir]]) {
+    for (const dir of dirs) await rename(dir, dir + ".held");
+    await assert.rejects(decide({ action: "abandon" }), decisionFailure("cleanup_refused"));
+    assert.match((await readdir(archiveRoot))[0], /^\.review-/u);
+    for (const dir of dirs) await rename(dir + ".held", dir);
+  }
+  await verify(await decide({ action: "abandon" }), "abandoned");
+});
+
+test("Codex CLI resumes after Git removed a trusted worktree before quarantine", async t => {
+  const { decide, verify, taskRoot } = await pendingCodex(t, { exposureMode: "trusted-worktree", trustedWorktreeAcknowledged: true });
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = (from, to) => {
+      if (from === ${JSON.stringify(taskRoot)}) process.exit(88);
+      return rename(from, to);
+    };
+  `;
+  await assert.rejects(decide({ action: "abandon", preload }), { code: 88 });
+  await assert.rejects(access(path.join(taskRoot, "worktree")), { code: "ENOENT" });
+  await verify(await decide({ action: "abandon" }), "abandoned");
+});
+
+test("Codex CLI preserves legacy terminal tasks without recovery evidence", async t => {
+  const { decide, statePath, archiveRoot } = await pendingCodex(t);
+  const store = taskStateStore(statePath);
+  const state = await store.read();
+  await store.persist({ ...state, stateRevision: state.stateRevision + 1, lifecycleState: "accepted" });
+  const original = await readFile(statePath, "utf8");
+  await assert.rejects(decide());
+  assert.equal(await readFile(statePath, "utf8"), original);
+  assert.deepEqual(await readdir(archiveRoot), []);
+});
+
+test("Codex CLI resumes only the original decision after partial cleanup in another process", async t => {
+  const { decide, verify, taskRoot, archiveRoot, privateRoot, profilesPath } = await pendingCodex(t);
+  // Interrupt only the child CLI, after its task was quarantined and state was removed.
+  const preload = `
+    const remove = fs.rm;
+    fs.rm = async (file, options) => {
+      if (String(file).startsWith(${JSON.stringify(taskRoot + ".cleanup-")})) {
+        await remove(path.join(file, "state.json"));
+        process.exit(86);
+      }
+      return remove(file, options);
+    };
+  `;
+  await assert.rejects(decide({ preload }), { code: 86 });
+  const parent = path.dirname(taskRoot);
+  const quarantine = path.join(parent, (await readdir(parent)).find(name => name.startsWith(path.basename(taskRoot) + ".cleanup-")));
+  const [name] = await readdir(archiveRoot);
+  const archive = path.join(archiveRoot, name);
+  const packetPath = path.join(archive, "host-review-packet.json");
+  const packet = await readFile(packetPath, "utf8");
+  const refused = async options => {
+    await assert.rejects(decide(options), error => error.code === 1 && JSON.parse(error.stderr).status === "failed");
+    await access(quarantine);
+    assert.deepEqual(await readdir(archiveRoot), [name]);
+  };
+  await refused({ actor: "other-host" });
+  await refused({ action: "reject" });
+  await refused({ root: await mkdtemp(path.join(privateRoot, "other-")) });
+  await mkdir(taskRoot);
+  await refused();
+  await rm(taskRoot, { recursive: true });
+  for (const [file, change] of [
+    [taskStateStore(path.join(taskRoot, "state.json")).recoveryPath, text => text.replace("hmac-sha256:", "changed:")],
+    [profilesPath, text => text.replace("fake-model", "other-model")],
+    [path.join(archive, "candidate.patch"), text => text + "changed"],
+    [packetPath, text => text.replace("fake-host-instance", "other-host")]
+  ]) {
+    const original = await readFile(file, "utf8");
+    const changed = change(original);
+    assert.notEqual(changed, original);
+    await writeFile(file, changed);
+    await refused();
+    await writeFile(file, original);
+  }
+  await verify(await decide(), "accepted");
+  assert.equal(await readFile(packetPath, "utf8"), packet);
+  await assert.rejects(access(quarantine), { code: "ENOENT" });
+});
+
 test("all execution commands map blocked to 2 and unknown outcomes fail closed", async () => {
   const { exitCodeForResult } = await import("../packages/cli/src/main.mjs");
   for (const command of ["run-pi", "run-workbuddy", "run-cursor", "correct-cursor", "run-codex", "correct-codex"]) {

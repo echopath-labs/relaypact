@@ -4,6 +4,15 @@ All notable public changes to RelayPact are recorded here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep Codex reviews pending on invalid archive destinations. A retry after
+  a recorded decision can finish the original archive and task cleanup.
+- Explain when a Codex decision remains pending, when the original command
+  can resume archival or cleanup, and when conflicting evidence needs review.
+- Preserve current-attempt Codex event counts, worker duration and reported
+  token counts in the terminal review, including measured zeroes.
+
 ## [0.3.8] - 2026-10-27 - Release
 
 ### Fixed

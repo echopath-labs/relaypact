@@ -194,9 +194,11 @@ authority or selected context requires a new task.
 The library exports `recordTerminalDecision` for explicit accept, reject, or
 abandon decisions and `archiveAndCleanupTerminalTask` to archive the review
 packet and patch before deleting only that task's capsule and Codex session.
-Lifecycle changes are serialized by a private task lock. Archive destinations
-must be pre-existing real directories outside the task root; symlink roots are
-rejected.
+Lifecycle changes are serialized by a private task lock. Use an existing real
+archive directory outside the task and source repository. Pass `{ archiveRoot }`
+as the fifth argument to `recordTerminalDecision` to bind the destination and
+persist the terminal evidence for CLI recovery. Without it, library callers
+must retain the returned decided review until archival succeeds.
 These actions do not apply the patch or commit, merge, push, tag, publish, or
 deploy anything.
 
@@ -208,6 +210,6 @@ deploy anything.
 - Rollback is operational: stop using the Codex adapter and return to direct
   Codex Desktop or Codex-to-Pi. The source repository needs no rollback because
   the adapter never integrates the candidate automatically.
-- If trusted-worktree cleanup is interrupted, inspect `git worktree list`, the
-  private task marker, and review evidence before removing only the recorded
-  task worktree.
+- For interrupted `decide-codex` operations, retry the original command
+  before considering manual cleanup. See the [recovery steps](../../docs/manual-configuration.md#retry-an-interrupted-codex-decision)
+  for identity checks and private receipt retention.
