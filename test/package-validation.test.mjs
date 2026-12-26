@@ -152,76 +152,110 @@ test("public package rejects published-install tag verification and metric guida
   const readme = path.join(root, "README.md");
   await writeFile(
     readme,
-    (await readFile(readme, "utf8")).replace("Release target: **v0.3.8**", "Latest published release: **v0.1.1**")
+    (await readFile(readme, "utf8")).replace("Latest published release: **v0.3.8**", "Latest published release: **v0.1.1**")
   );
   const errors = await validatePackage(root);
   assert(errors.some((item) => item.includes("README.md must include \"git clone --branch v0.3.8\"")));
   assert(errors.some((item) => item.startsWith("README.md must include") && item.includes("git -C relaypact-v0.3.8 rev-parse") && item.includes("v0.3.8^{}")));
-  assert(errors.some((item) => item.includes("README.md must include \"Release target: **v0.3.8**\"")));
+  assert(errors.some((item) => item.includes("README.md must include \"Latest published release: **v0.3.8**\"")));
   assert(errors.some((item) => item.includes("README.zh-CN.md must include \"relaypactDeclaredInputBytes\"")));
   assert(errors.some((item) => item.includes("docs/manual-configuration.md must include \"relaypactDeclaredInputBytes\"")));
   await rm(root, { recursive: true });
 });
 
-// Retain candidate-state coverage after the public source becomes released.
-async function copyCandidatePackage(t) {
+test("candidate rejects premature release claims and installation in either language", async (t) => {
   const root = await copyCurrentPublicPackage();
   t.after(() => rm(root, { recursive: true, force: true }));
-  const validator = path.join(root, "scripts/validate-package.mjs");
-  await writeFile(validator, (await readFile(validator, "utf8")).replace('const PROJECT_RELEASE_STATE = "versioned";', 'const PROJECT_RELEASE_STATE = "candidate";'));
-  for (const file of ["README.md", "README.zh-CN.md", "docs/agent-quickstart.md", "docs/agent-quickstart.zh-CN.md", "docs/manual-configuration.md"]) {
-    const target = path.join(root, file);
-    const text = (await readFile(target, "utf8"))
-      .replaceAll("0.3.8", "0.3.7")
-      .replace("Release target: **v0.3.7**", "Latest published release: **v0.3.7**")
-      .replace("安装目标版本：**v0.3.7**", "最新已发布版本：**v0.3.7**");
-    await writeFile(target, text + '\n0.3.8 Release source candidate\n`v0.3.8` is not released\n`v0.3.8` 尚未发布\n');
-  }
-  const changelog = path.join(root, "CHANGELOG.md");
-  await writeFile(changelog, (await readFile(changelog, "utf8")).replace("## [0.3.8] - 2026-10-27 - Release", "## [0.3.8] - Unreleased - Release"));
-  const { validatePackage: validateCandidate } = await import(pathToFileURL(validator).href);
-  assert.deepEqual(await validateCandidate(root), []);
-  return { root, validateCandidate };
-}
-
-test("candidate rejects premature release claims and installation in either language", async (t) => {
-  const { root, validateCandidate } = await copyCandidatePackage(t);
   for (const [file, claim] of [
-    ["README.md", "Latest published release: **v0.3.8**"],
-    ["README.zh-CN.md", "最新已发布版本：**v0.3.8**"]
+    ["README.md", "Latest published release: **v0.3.9**"],
+    ["README.zh-CN.md", "最新已发布版本：**v0.3.9**"]
   ]) {
     const target = path.join(root, file);
-    await writeFile(target, `${await readFile(target, "utf8")}\n${claim}\ngit clone --branch v0.3.8\n`);
+    await writeFile(target, `${await readFile(target, "utf8")}\n${claim}\ngit clone --branch v0.3.9\n`);
   }
-  const errors = await validateCandidate(root);
+  const errors = await validatePackage(root);
   for (const file of ["README.md", "README.zh-CN.md"]) {
-    assert(errors.some((item) => item.startsWith(`${file} must not include`) && item.includes("v0.3.8")));
+    assert(errors.some((item) => item.startsWith(`${file} must not include`) && item.includes("v0.3.9")));
     assert(errors.some((item) => item.startsWith(`${file} must not include`) && item.includes("git clone --branch")));
   }
 });
 
 test("candidate rejects stale versioned status and missing unreleased changelog", async (t) => {
-  const { root, validateCandidate } = await copyCandidatePackage(t);
+  const root = await copyCurrentPublicPackage();
+  t.after(() => rm(root, { recursive: true, force: true }));
   const guide = path.join(root, "docs/agent-quickstart.zh-CN.md");
-  await writeFile(guide, (await readFile(guide, "utf8")).replace("0.3.8 Release source candidate", "0.3.7 Release source candidate"));
+  await writeFile(guide, (await readFile(guide, "utf8")).replace("0.3.9 Release source candidate", "0.3.8 Release source candidate"));
   const changelog = path.join(root, "CHANGELOG.md");
-  await writeFile(changelog, (await readFile(changelog, "utf8")).replace("## [0.3.8] - Unreleased - Release", "## [0.3.8] - 2026-01-01 - Release"));
-  const errors = await validateCandidate(root);
-  assert(errors.some((item) => item.startsWith("docs/agent-quickstart.zh-CN.md must include") && item.includes("0.3.8 Release source candidate")));
+  await writeFile(changelog, (await readFile(changelog, "utf8")).replace("## [0.3.9] - Unreleased - Release", "## [0.3.9] - 2026-01-01 - Release"));
+  const errors = await validatePackage(root);
+  assert(errors.some((item) => item.startsWith("docs/agent-quickstart.zh-CN.md must include") && item.includes("0.3.9 Release source candidate")));
   assert(errors.some((item) => item.startsWith("CHANGELOG.md must include") && item.includes("Unreleased")));
 });
 
-test("versioned documentation requires complete install identity without publication claims", async (t) => {
+test("candidate preserves the published install gate and security support without a release date", async (t) => {
   const root = await copyCurrentPublicPackage();
   t.after(() => rm(root, { recursive: true, force: true }));
-  const comparisonLink = "[0.3.8]: https://github.com/echopath-labs/relaypact/compare/v0.3.7...v0.3.8";
+  const manual = path.join(root, "docs/manual-configuration.md");
+  await writeFile(manual, (await readFile(manual, "utf8")).replaceAll("releases/tag/v0.3.8", "tree/v0.3.8"));
+  const security = path.join(root, "SECURITY.md");
+  await writeFile(security, (await readFile(security, "utf8")).replace("remains v0.3.8", "remains v0.3.7"));
+  const checklist = path.join(root, "RELEASING.md");
+  await writeFile(checklist, (await readFile(checklist, "utf8")).replace("The release date is intentionally unset.", ""));
+  const errors = await validatePackage(root);
+  assert(errors.some((item) => item.startsWith("docs/manual-configuration.md must put the Release availability precondition")));
+  assert(errors.some((item) => item.startsWith("SECURITY.md must include")));
+  assert(errors.some((item) => item.startsWith("RELEASING.md must include") && item.includes("intentionally unset")));
+});
+
+test("lockfile follows both the root and workspace versions", async (t) => {
+  const root = await copyCurrentPublicPackage();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "package-lock.json");
+  const lock = JSON.parse(await readFile(file, "utf8"));
+  lock.packages[""].version = "0.3.8";
+  lock.packages["packages/host-codex"].version = "0.3.8";
+  await writeFile(file, JSON.stringify(lock));
+  const errors = await validatePackage(root);
+  assert(errors.some((item) => item.startsWith("package-lock.json root versions must match")));
+  assert(errors.some((item) => item.startsWith("package-lock.json packages/host-codex version must match")));
+});
+
+// Exercise the later documentation closeout in a disposable fixture only.
+async function copyVersionedPackage(t) {
+  const root = await copyCurrentPublicPackage();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const validator = path.join(root, "scripts/validate-package.mjs");
+  await writeFile(validator, (await readFile(validator, "utf8")).replace('const PROJECT_RELEASE_STATE = "candidate";', 'const PROJECT_RELEASE_STATE = "versioned";'));
+  for (const file of ["README.md", "README.zh-CN.md", "docs/agent-quickstart.md", "docs/agent-quickstart.zh-CN.md", "docs/manual-configuration.md"]) {
+    const target = path.join(root, file);
+    const text = (await readFile(target, "utf8"))
+      .replace(/^> .*Release source candidate.*$/mu, "")
+      .replaceAll("0.3.8", "0.3.9")
+      .replace("Latest published release: **v0.3.9**", "Release target: **v0.3.9**")
+      .replace("最新已发布版本：**v0.3.9**", "安装目标版本：**v0.3.9**");
+    await writeFile(target, text);
+  }
+  const changelog = path.join(root, "CHANGELOG.md");
+  await writeFile(changelog, (await readFile(changelog, "utf8")).replace("## [0.3.9] - Unreleased - Release", "## [0.3.9] - 2000-01-01 - Release"));
+  const checklist = path.join(root, "RELEASING.md");
+  await writeFile(checklist, (await readFile(checklist, "utf8")).replace(
+    /The checked-in state is a 0\.3\.9 source candidate\.[\s\S]*?(?=Merge the reviewed preparation PR)/u,
+    "The checked-in metadata describes 0.3.9 Release, dated 2000-01-01.\n"
+  ));
+  const { validatePackage: validateVersioned } = await import(pathToFileURL(validator).href);
+  return { root, validateVersioned };
+}
+
+test("versioned documentation requires complete install identity without publication claims", async (t) => {
+  const { root, validateVersioned } = await copyVersionedPackage(t);
+  const comparisonLink = "[0.3.9]: https://github.com/echopath-labs/relaypact/compare/v0.3.8...v0.3.9";
   const linkChangelog = path.join(root, "CHANGELOG.md");
   const datedChangelog = (await readFile(linkChangelog, "utf8")).replace(comparisonLink, "");
   await writeFile(linkChangelog, `${datedChangelog}\n${comparisonLink}\n`);
-  assert.deepEqual(await validatePackage(root), []);
-  for (const invalidLink of ["", comparisonLink.replace("v0.3.7...", "v0.1.1...")]) {
+  assert.deepEqual(await validateVersioned(root), []);
+  for (const invalidLink of ["", comparisonLink.replace("v0.3.8...", "v0.1.1...")]) {
     await writeFile(linkChangelog, `${datedChangelog}\n${invalidLink}\n`);
-    assert((await validatePackage(root)).some((item) => item.startsWith("CHANGELOG.md must include") && item.includes("compare/v0.3.7...v0.3.8")));
+    assert((await validateVersioned(root)).some((item) => item.startsWith("CHANGELOG.md must include") && item.includes("compare/v0.3.8...v0.3.9")));
   }
   await writeFile(linkChangelog, `${datedChangelog}\n${comparisonLink}\n`);
   for (const [file, claim] of [
@@ -232,39 +266,39 @@ test("versioned documentation requires complete install identity without publica
     const target = path.join(root, file);
     const valid = await readFile(target, "utf8");
     await writeFile(target, `${valid}\n${claim}\n`);
-    assert((await validatePackage(root)).some((item) => item === `${file} must not claim the installation target is the latest published release.`));
+    assert((await validateVersioned(root)).some((item) => item === `${file} must not claim the installation target is the latest published release.`));
     await writeFile(target, valid);
   }
   for (const file of ["README.md", "README.zh-CN.md", "docs/agent-quickstart.md", "docs/agent-quickstart.zh-CN.md", "docs/manual-configuration.md"]) {
     const target = path.join(root, file);
     const valid = await readFile(target, "utf8");
-    const releaseUrl = "https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8";
+    const releaseUrl = "https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9";
     const sections = valid.split(/(?=^#{1,6} )/mu);
     for (let index = 0; index < sections.length; index += 1) {
-      if (!sections[index].includes("git clone --branch v0.3.8")) continue;
+      if (!sections[index].includes("git clone --branch v0.3.9")) continue;
       const altered = [...sections];
       altered[index] = altered[index].replaceAll(releaseUrl, "(release link moved)") + `\nCheck ${releaseUrl} before installation.\n`;
       await writeFile(target, altered.join(""));
-      assert((await validatePackage(root)).some((item) => item === `${file} must put the Release availability precondition before installation commands in each install section.`));
+      assert((await validateVersioned(root)).some((item) => item === `${file} must put the Release availability precondition before installation commands in each install section.`));
     }
     await writeFile(target, valid + "\nThis checkout is not a published release.\n");
-    assert((await validatePackage(root)).some((item) => item === `${file} must not retain candidate-only release status.`));
+    assert((await validateVersioned(root)).some((item) => item === `${file} must not retain candidate-only release status.`));
     await writeFile(target, valid);
   }
   for (const [file, from, to, expected] of [
-    ["CHANGELOG.md", "## [0.3.8] - 2026-10-27 - Release", "## [0.3.8] - 2026-10-27 - Release\n\nThis is an unreleased source candidate.", "CHANGELOG.md must not retain candidate-only status"],
-    ["RELEASING.md", "The checked-in metadata describes 0.3.8 Release, dated 2026-10-27.", "The checked-in state is a 0.3.8 source candidate. The release date is intentionally unset.", "RELEASING.md must describe the dated versioned current state."]
+    ["CHANGELOG.md", "## [0.3.9] - 2000-01-01 - Release", "## [0.3.9] - 2000-01-01 - Release\n\nThis is an unreleased source candidate.", "CHANGELOG.md must not retain candidate-only status"],
+    ["RELEASING.md", "The checked-in metadata describes 0.3.9 Release, dated 2000-01-01.", "The checked-in state is a 0.3.9 source candidate. The release date is intentionally unset.", "RELEASING.md must describe the dated versioned current state."]
   ]) {
     const target = path.join(root, file);
     const valid = await readFile(target, "utf8");
     await writeFile(target, valid.replace(from, to));
-    assert((await validatePackage(root)).some((item) => item.startsWith(expected)));
+    assert((await validateVersioned(root)).some((item) => item.startsWith(expected)));
     await writeFile(target, valid);
   }
   const checklist = path.join(root, "RELEASING.md");
   const validChecklist = await readFile(checklist, "utf8");
-  await writeFile(checklist, validChecklist.replace("dated 2026-10-27.", "dated 2026-09-15."));
-  assert((await validatePackage(root)).includes("RELEASING.md and CHANGELOG.md release dates must agree."));
+  await writeFile(checklist, validChecklist.replace("dated 2000-01-01.", "dated 2000-01-02."));
+  assert((await validateVersioned(root)).includes("RELEASING.md and CHANGELOG.md release dates must agree."));
   await writeFile(checklist, validChecklist);
   const security = path.join(root, "SECURITY.md");
   const validSecurity = await readFile(security, "utf8");
@@ -273,28 +307,28 @@ test("versioned documentation requires complete install identity without publica
     "Security fixes apply only to the latest published `0.2.x` release. Older previews are unsupported."
   ]) {
     await writeFile(security, validSecurity.replace(/## Supported Versions[\s\S]*?(?=## Reporting)/u, `## Supported Versions\n\n${policy}\n\n`));
-    assert((await validatePackage(root)).some((item) => item.startsWith("SECURITY.md must include")));
+    assert((await validateVersioned(root)).some((item) => item.startsWith("SECURITY.md must include")));
   }
   await writeFile(security, validSecurity);
   const manual = path.join(root, "docs/manual-configuration.md");
   const validManual = await readFile(manual, "utf8");
   for (const [from, to, expected] of [
-    ['p.version!=="0.3.8"', 'p.version!=="0.3.7"', 'if(p.version'],
-    ['cd relaypact-v0.3.8', 'cd relaypact-v0.3.7', 'cd relaypact-v0.3.8'],
-    ["git -C relaypact-v0.3.8 rev-parse 'v0.3.8^{}'", "git -C relaypact-v0.3.7 rev-parse 'v0.3.8^{}'", "git -C relaypact-v0.3.8 rev-parse 'v0.3.8^{}'"]
+    ['p.version!=="0.3.9"', 'p.version!=="0.3.8"', 'if(p.version'],
+    ['cd relaypact-v0.3.9', 'cd relaypact-v0.3.8', 'cd relaypact-v0.3.9'],
+    ["git -C relaypact-v0.3.9 rev-parse 'v0.3.9^{}'", "git -C relaypact-v0.3.8 rev-parse 'v0.3.9^{}'", "git -C relaypact-v0.3.9 rev-parse 'v0.3.9^{}'"]
   ]) {
     await writeFile(manual, validManual.replaceAll(from, to));
-    const errors = await validatePackage(root);
+    const errors = await validateVersioned(root);
     assert(errors.some((item) => item.startsWith("docs/manual-configuration.md must include") && item.includes(expected)));
   }
   await writeFile(manual, validManual);
   const changelog = path.join(root, "CHANGELOG.md");
-  await writeFile(changelog, (await readFile(changelog, "utf8")).replace("## [0.3.8] - 2026-10-27 - Release", "## [0.3.8] - Unreleased - Release"));
+  await writeFile(changelog, (await readFile(changelog, "utf8")).replace("## [0.3.9] - 2000-01-01 - Release", "## [0.3.9] - Unreleased - Release"));
   const chinese = path.join(root, "README.zh-CN.md");
-  await writeFile(chinese, (await readFile(chinese, "utf8")).replace("安装目标版本：**v0.3.8**", "最新已发布版本：**v0.3.8**"));
-  const errors = await validatePackage(root);
+  await writeFile(chinese, (await readFile(chinese, "utf8")).replace("安装目标版本：**v0.3.9**", "最新已发布版本：**v0.3.9**"));
+  const errors = await validateVersioned(root);
   assert(errors.some((item) => item.includes("dated Release heading")));
-  assert(errors.some((item) => item.startsWith("README.zh-CN.md must not include") && item.includes("v0.3.8")));
+  assert(errors.some((item) => item.startsWith("README.zh-CN.md must not include") && item.includes("v0.3.9")));
 });
 
 test("public package rejects Pi promotion into the Codex-only first path", async () => {

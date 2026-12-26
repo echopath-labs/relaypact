@@ -4,6 +4,8 @@ All notable public changes to RelayPact are recorded here.
 
 ## [Unreleased]
 
+## [0.3.9] - Unreleased - Release
+
 ### Fixed
 
 - Keep Codex reviews pending on invalid archive destinations. A retry after

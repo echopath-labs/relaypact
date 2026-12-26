@@ -12,7 +12,7 @@ This tutorial covers the v0.3.8 Codex capsule tooling. Its
 from CLI setup.
 The candidate in this tutorial remains unapplied until a later authorized action.
 
-Current release truth:
+> **0.3.9 Release source candidate**. `v0.3.9` is not released. This guide installs v0.3.8, which predates the Codex archive recovery and metrics fixes.
 
 - This guide targets `v0.3.8`; `v0.1.2` and `v0.1.1` remain available.
 - This guide installs the versioned tag and verifies its peeled commit SHA.
@@ -39,8 +39,7 @@ quota or cost.
 ## Minute 1: install and verify the v0.3.8 release
 
 Before installing, confirm the [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) is visible.
-If unavailable, stop these installation steps and use [v0.3.7](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.7) instead.
-These versioned instructions are not a publication announcement.
+If the official release is unavailable, stop before cloning or installing.
 
 Give the coordinating Codex instance this prompt:
 
