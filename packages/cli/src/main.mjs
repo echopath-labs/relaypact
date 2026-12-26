@@ -168,10 +168,18 @@ async function correctCodex(options) {
 }
 
 async function decideCodex(options) {
-  const [{ loadCodexDelegation }, { retryCodexCleanup, finishCodexDecision, recordTerminalDecision }] = await Promise.all([
+  const [{ loadCodexDelegation }, actions] = await Promise.all([
     import("../../adapter-codex-codex/src/controller.mjs"),
     import("../../host-codex/src/actions.mjs")
   ]);
+  try {
+    return await decideWithEvidence(options, loadCodexDelegation, actions);
+  } catch (error) {
+    throw actions.codexDecisionError(error);
+  }
+}
+
+async function decideWithEvidence(options, loadCodexDelegation, { retryCodexCleanup, finishCodexDecision, recordTerminalDecision }) {
   const profileRegistry = await readJson(options.profiles);
   const taskRoot = resolve(options.taskRoot);
   const request = { action: options.action, actor: options.actor, archiveRoot: resolve(options.archiveRoot) };

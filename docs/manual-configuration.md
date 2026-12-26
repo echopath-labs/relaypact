@@ -341,10 +341,24 @@ and destination. The host verifies the archive before removing the task.
 
 ### Retry an interrupted Codex decision
 
+Read `error.code` on stderr before deciding what to do. A failed command can
+leave a recorded decision. Keep the task and archive private.
+
+| Error code | What to do |
+| --- | --- |
+| `invalid_archive_root` | For a pending review, use an existing real private directory outside the task and repository. For a recorded decision, restore access to the original directory without replacing it. |
+| `decision_not_recorded` | The signed review is still pending. Resolve the storage or permissions issue and retry the decision. |
+| `archive_pending` | The decision was recorded. Check disk space, quota and write access, then repeat the identical command. |
+| `cleanup_pending` | The archive was verified. Repeat the identical command to finish cleanup or confirm its completion. |
+| `decision_status_unknown` | Keep both locations intact. Verify the original request and signed evidence before retrying. |
+| `cleanup_refused` | Check the original identity and evidence. Preserve conflicting or incomplete records for manual review. Never force removal. |
+
+Do not rerun the worker to repair a decision. For a safe retry, follow these steps.
+
 1. If the destination was invalid and the review remains `awaiting_review`,
    choose an existing private directory outside both the source repository
    and the task. Run the decision again after checking the pending review.
-2. If a decision was recorded or the outcome is unclear, retry the exact
+2. If a decision was recorded and the evidence matches, retry the exact
    command on the same host. Keep the original task path, named profile,
    action, actor and archive directory. This also works after the task
    directory has moved into cleanup. The original decision is reused.
@@ -355,6 +369,11 @@ and destination. The host verifies the archive before removing the task.
    remaining files for inspection. Older terminal tasks without signed
    recovery evidence require manual review. Do not edit lifecycle state,
    supply a different action or recreate a missing task directory.
+
+Keep new work outside the private task directory and its `.cleanup-*`
+quarantine. Once cleanup has moved the task, a retry can delete the
+remaining contents of that quarantine after checking directory identity.
+If you added files there, preserve them separately before retrying.
 
 Acceptance still does not apply the patch. Applying a reviewed patch and any
 later Git or release action require separate authority.

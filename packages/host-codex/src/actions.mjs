@@ -32,6 +32,41 @@ function stateExpectations(prepared, identity) {
   };
 }
 
+// Never echo filesystem errors. They can contain local paths, task content or actor input.
+function storageError(code, error) {
+  const remedy = ["ENOSPC", "EDQUOT"].includes(error.code) ? "Free disk space or check your quota."
+    : ["EACCES", "EPERM", "EROFS"].includes(error.code) ? "Check write access to private storage."
+    : "Check private storage and permissions.";
+  const retry = "Retry the identical decide-codex command on this host with the original task, profile, action, actor and archive directory. Do not rerun the worker.";
+  const guidance = {
+    decision_not_recorded: "No decision was recorded. The review remains pending.",
+    archive_pending: "The decision is recorded. Archive completion is unconfirmed.",
+    cleanup_pending: "The decision is recorded and the archive was verified. Cleanup is unconfirmed."
+  };
+  return new DelegationError(code, `${guidance[code]} ${remedy} ${retry}`);
+}
+
+function unknownDecisionError() {
+  return new DelegationError("decision_status_unknown",
+    "Could not verify the decision. Preserve task and archive evidence for review. Do not change the decision or rerun the worker.");
+}
+
+// Only fixed decision diagnostics may cross the CLI boundary. Profile validation,
+// Git and filesystem helpers can include untrusted field names or paths.
+export function codexDecisionError(error) {
+  if (!(error instanceof DelegationError)) return unknownDecisionError();
+  if (["decision_not_recorded", "archive_pending", "cleanup_pending", "decision_status_unknown",
+    "invalid_archive_root", "cleanup_refused", "stale_review", "acceptance_ineligible", "review_identity_mismatch",
+    "host_actor_required", "invalid_host_action", "task_state_busy"].includes(error.code)) return error;
+  return new DelegationError(error.code,
+    "Could not verify the original task or profile. Preserve the evidence and check the original configuration before retrying.");
+}
+
+function archiveFailure(error) {
+  if (error instanceof DelegationError) throw error;
+  throw storageError("archive_pending", error);
+}
+
 function sameReviewBasis(supplied, rebuilt) {
   return ["stateRevision", "correctionSequence", "resultIdentity", "privateControlFingerprint"]
     .every(key => supplied.packet.reviewIdentity[key] === rebuilt.packet.reviewIdentity[key]) &&
@@ -45,7 +80,7 @@ export async function recordTerminalDecision(prepared, review, action, actor, op
   ensureActor(actor);
   const decision = TERMINAL_ACTIONS[action];
   if (!Object.hasOwn(TERMINAL_ACTIONS, action)) throw new DelegationError("invalid_host_action", "Host action must be accept, reject, or abandon.");
-  const destination = options.archiveRoot === undefined ? null : await archiveDestination(options.archiveRoot, prepared);
+  const destination = options.archiveRoot === undefined ? null : await archiveDestination(options.archiveRoot, prepared, true);
   verifyReviewIdentity(review);
   if (review.packet.taskId !== prepared.envelope.taskId) {
     throw new DelegationError("review_identity_mismatch", "Review task identity does not match the prepared delegation.");
@@ -78,16 +113,30 @@ export async function recordTerminalDecision(prepared, review, action, actor, op
       const changes = { terminalReviewFingerprint: packet.reviewIdentity.fingerprint, terminalCapsuleFingerprint: beforeReview };
       if (destination) {
         // Keep uncommitted evidence private, including if the process dies before the state rename.
-        const task = await archiveDestination(prepared.capsule.taskRoot);
+        const task = await archiveDestination(prepared.capsule.taskRoot, undefined, true);
         changes.terminalArchive = { destination, staged: await stageArchive(task, packet, authoritativeReview.candidatePatch) };
+        // Host validation and staging may have outlived the original mount.
+        const current = await archiveDestination(options.archiveRoot, prepared, true);
+        if (current.root !== destination.root || current.rootId !== destination.rootId) {
+          throw new DelegationError("invalid_archive_root", "The archive directory changed. No decision was recorded. Check the destination and retry.");
+        }
       }
       return changes;
     }
-  );
+  ).catch(async error => {
+    if (error instanceof DelegationError) throw error;
+    // A write can fail after state.json has been atomically replaced. Check the signed revision.
+    const current = await taskStateStore(prepared.statePath).read().catch(() => null);
+    if (current?.taskId === prepared.envelope.taskId && current.stateRevision === identity.stateRevision &&
+        current.lifecycleState === "awaiting_review") throw storageError("decision_not_recorded", error);
+    if (current?.terminalReviewFingerprint === packet.reviewIdentity.fingerprint &&
+        current.stateRevision === packet.reviewIdentity.stateRevision) throw storageError("archive_pending", error);
+    throw unknownDecisionError();
+  });
   return { ...authoritativeReview, packet, state };
 }
 
-function refuse(message = "Terminal evidence or cleanup identity changed. Remaining files were preserved.") {
+function refuse(message = "Terminal evidence or cleanup identity changed. Preserve the remaining files for manual review. Do not force cleanup.") {
   throw new DelegationError("cleanup_refused", message);
 }
 
@@ -118,13 +167,15 @@ function inside(root, child) {
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-async function archiveDestination(input, prepared) {
+async function archiveDestination(input, prepared, initial = false) {
   const info = path.isAbsolute(input) && await lstat(input).catch(() => null);
   const root = info && await realpath(input).catch(() => null);
   if (!root || !directoryId(info) || (prepared && (
     inside(prepared.capsule.taskRoot, root) || inside(prepared.repository.gitRoot, root)
   ))) {
-    throw new DelegationError("invalid_archive_root", "Use an existing real archive directory outside the task and source repository.");
+    throw new DelegationError("invalid_archive_root", initial
+      ? "This request did not record a decision. Use an existing real archive directory outside the task and source repository."
+      : "Archive directory unavailable. Restore access to the original directory without replacing it. Retry the identical decide-codex command. Do not rerun the worker.");
   }
   return { root, rootId: directoryId(info) };
 }
@@ -210,7 +261,7 @@ function matchRequest(binding, destination, packet, request) {
   if (binding.root !== destination.root || binding.rootId !== destination.rootId ||
       (request.action && (TERMINAL_ACTIONS[request.action]?.state !== packet.lifecycleState ||
        request.actor !== packet.acceptance.decidedBy))) {
-    refuse("Retry the original decision with the same actor and archive directory.");
+    refuse("Request conflicts with the recorded decision. Verify the original task, profile, action, actor and archive directory. Do not force cleanup.");
   }
 }
 
@@ -229,7 +280,10 @@ async function storeReceipt(store, statePath, receipt) {
 async function readReceipt(store, statePath) {
   const info = await inspect(store.recoveryPath);
   if (!info?.isFile() || info.size > 65536 || (info.mode & 0o077) || info.nlink !== 1) refuse();
-  const { receipt, signature } = JSON.parse(await readFile(store.recoveryPath, "utf8"));
+  const text = await readFile(store.recoveryPath, "utf8");
+  let record;
+  try { record = JSON.parse(text); } catch { refuse(); }
+  const { receipt, signature } = record ?? {};
   if (!receipt || signature !== await keyedFingerprint(statePath, "codex-terminal-cleanup-v1", receipt)) refuse();
   return receipt;
 }
@@ -252,20 +306,30 @@ async function completeCleanup(store, statePath, receipt, request, destination) 
     if (capsule.taskRoot !== taskRoot) refuse();
     if (original) {
       if (!original.isDirectory() || (await store.read()).integrity !== integrity) refuse();
-      const removed = capsule.mode === "trusted-worktree" &&
-        !await inspect(capsule.capsuleRoot) && !await inspect(capsule.gitControl.gitDir);
+      let removed = false;
+      if (capsule.mode === "trusted-worktree") {
+        const worktree = await inspect(capsule.capsuleRoot);
+        const registration = await inspect(capsule.gitControl.gitDir);
+        if (!worktree && !registration && !staged) removed = true;
+        else if (!worktree?.isDirectory() || !registration?.isDirectory()) refuse();
+      }
       if (!removed && fingerprint && await capsuleFingerprint(capsule) !== fingerprint) refuse();
       if (staged) {
         if (await inspect(finalPath)) refuse();
         await rename(stagedPath, finalPath);
         await verifyArchive(binding);
+        if (fingerprint && await capsuleFingerprint(capsule) !== fingerprint) refuse();
       }
-      await cleanupCapsule(capsule, { gitRoot }, binding.id);
     } else if (staged) refuse();
-    else if (moved) {
-      await removeQuarantinedCapsule(capsule, binding.id);
+    try {
+      if (original) await cleanupCapsule(capsule, { gitRoot }, binding.id);
+      else if (moved) await removeQuarantinedCapsule(capsule, binding.id);
+      await storeReceipt(store, statePath, { ...receipt, pending: null });
+    } catch (error) {
+      if (error instanceof DelegationError && error.code !== "git_error") throw error;
+      if (error instanceof SyntaxError) refuse();
+      throw storageError("cleanup_pending", error);
     }
-    await storeReceipt(store, statePath, { ...receipt, pending: null });
   } else if (staged) refuse();
   return { action: request.action, lifecycleState: packet.lifecycleState, acceptance: packet.acceptance, archive: archivePaths(binding) };
 }
@@ -280,18 +344,20 @@ export async function retryCodexCleanup(taskRoot, profileRegistry, request) {
     const receipt = await readReceipt(store, statePath);
     const profile = resolveWorkerProfile(profileRegistry, receipt.profileName);
     if (receipt.profileFingerprint !== profile.fingerprint) refuse();
-    return completeCleanup(store, statePath, receipt, request, await archiveDestination(request.archiveRoot));
+    return completeCleanup(store, statePath, receipt, request, await archiveDestination(request.archiveRoot)).catch(archiveFailure);
   });
 }
 
 export async function finishCodexDecision(prepared, request, decidedReview) {
   const { capsule, repository, statePath } = prepared;
   const store = taskStateStore(statePath);
+  let recorded = false;
   return store.withLock(async ({ read }) => {
     const state = await read();
     if (capsule.taskId !== state.taskId || prepared.envelope.taskId !== state.taskId ||
         statePath !== path.join(capsule.taskRoot, "state.json") ||
         !["accepted", "rejected", "abandoned", "failed"].includes(state.lifecycleState)) refuse();
+    recorded = Boolean(state.terminalReviewFingerprint);
     const destination = await archiveDestination(request.archiveRoot, prepared);
     if (decidedReview) matchDecision(state, decidedReview);
     if (await inspect(store.recoveryPath)) {
@@ -326,6 +392,9 @@ export async function finishCodexDecision(prepared, request, decidedReview) {
       throw error;
     }
     return completeCleanup(store, statePath, await readReceipt(store, statePath), request, destination);
+  }).catch(error => {
+    if (!recorded) throw error;
+    archiveFailure(error);
   });
 }
 

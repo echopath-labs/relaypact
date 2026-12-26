@@ -61,12 +61,15 @@ Acceptance additionally requires current evidence to remain eligible. No
 terminal action applies the candidate patch to the source repository or
 commits, pushes, tags, publishes, or deploys.
 
-An invalid destination leaves the review pending. If recording, archiving or
-cleanup was interrupted, retry the original command on the same host with the
+On a new decision, an invalid destination leaves the review pending.
+`decision_not_recorded` confirms the review is still pending. For
+`archive_pending` or `cleanup_pending`, resolve the storage problem and
+retry the original command on the same host with the
 same profile, task path, action, actor and archive directory. Keep the private
 integrity directory, including its key and signed receipt. Only use the archive
-returned on success. Preserve conflicting evidence and legacy terminal tasks
-without recovery records for manual review.
+returned on success. For `decision_status_unknown` or `cleanup_refused`,
+preserve the evidence for manual review. Do not rerun the worker, edit signed
+state or recreate missing task directories.
 
 ## Cursor direct workspace lifecycle
 
