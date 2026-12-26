@@ -7,10 +7,11 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { archiveAndCleanupTerminalTask, recordTerminalDecision } from "../packages/host-codex/src/actions.mjs";
-import { executeCodexDelegation, prepareCodexDelegation } from "../packages/adapter-codex-codex/src/controller.mjs";
+import { executeCodexDelegation, loadCodexDelegation, prepareCodexDelegation } from "../packages/adapter-codex-codex/src/controller.mjs";
 import { buildHostReviewPacket, extractAggregateMetrics, persistPendingReview } from "../packages/host-codex/src/review.mjs";
-import { authorizeCorrection, readTaskState } from "../packages/executor-codex/src/state.mjs";
+import { authorizeCorrection, readTaskState, transitionTaskState, validateTaskState } from "../packages/executor-codex/src/state.mjs";
 import { snapshotGitIndex } from "../packages/core/src/git.mjs";
+import { createSignedStateStore } from "../packages/core/src/signed-state.mjs";
 import { createGitRepository, makeEnvelope } from "./helpers.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -54,7 +55,12 @@ async function executeFixture(overrides = {}) {
       signal: null,
       timedOut: false,
       stderr: "",
-      stdout: `${JSON.stringify({ type: "thread.started", thread_id: "worker-thread-1" })}\n${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 9 } })}\n`
+      stdout: [
+        JSON.stringify({ type: "thread.started", thread_id: "worker-thread-1" }),
+        JSON.stringify({ type: "turn.completed", usage: {
+          input_tokens: 9, outputTokens: 4, cached_input_tokens: 0, reasoningTokens: 1, prompt: "omit-me"
+        } })
+      ].join("\n")
     }),
     readResultFile: async () => JSON.stringify(completed)
   });
@@ -101,11 +107,23 @@ test("host review separates worker claims, observed evidence, and validation", a
   assert.match(review.candidatePatch, /bounded change/);
 });
 
-test("terminal review rebuild preserves HMAC-bound RelayPact input metrics", async () => {
+test("terminal review rebuild preserves signed attempt and declared input metrics after reload", async () => {
   const fixture = await executeFixture();
   await writeFile(path.join(fixture.prepared.capsule.capsuleRoot, "allowed.txt"), "bounded change\n");
   const review = await buildHostReviewPacket(fixture.prepared, fixture.execution);
-  const decided = await recordTerminalDecision(fixture.prepared, review, "accept", "desktop-host-1");
+  const reloaded = await loadCodexDelegation(fixture.prepared.capsule.taskRoot, profileRegistry);
+  const durationMs = fixture.execution.state.executionMetrics.durationMs;
+  assert.ok(Number.isSafeInteger(durationMs) && durationMs >= 0);
+  const expected = { eventCount: 2, durationMs, inputTokens: 9, outputTokens: 4, cachedInputTokens: 0, reasoningTokens: 1 };
+  assert.deepEqual(fixture.execution.state.executionMetrics, expected);
+  assert.doesNotMatch(await readFile(fixture.prepared.statePath, "utf8"), /omit-me/);
+  for (const [key, value] of Object.entries(expected)) assert.equal(review.packet.metrics[key], value);
+  review.packet.metrics.inputTokens = 888;
+  review.packet.metrics.rawUsage = "omit-me";
+  rehashReview(review);
+  const decided = await recordTerminalDecision(reloaded, review, "accept", "desktop-host-1");
+  for (const [key, value] of Object.entries(expected)) assert.equal(decided.packet.metrics[key], value);
+  assert.doesNotMatch(JSON.stringify(decided.packet.metrics), /omit-me/);
   assert.deepEqual(
     {
       relaypactPromptBytes: decided.packet.metrics.relaypactPromptBytes,
@@ -116,21 +134,55 @@ test("terminal review rebuild preserves HMAC-bound RelayPact input metrics", asy
   );
 });
 
-test("host review prefers HMAC-bound input metrics over caller-supplied execution values", async () => {
+test("host review ignores caller-supplied measurements", async () => {
   const fixture = await executeFixture();
   await writeFile(path.join(fixture.prepared.capsule.capsuleRoot, "allowed.txt"), "bounded change\n");
   const review = await buildHostReviewPacket(fixture.prepared, {
     ...fixture.execution,
+    usage: { input_tokens: 888 },
+    eventCount: 999,
+    executionMetrics: { durationMs: 999 },
     relaypactInput: {
       relaypactPromptBytes: 1,
       relaypactResultSchemaBytes: 1,
       relaypactDeclaredInputBytes: 2
     }
-  });
+  }, { durationMs: Number.MAX_SAFE_INTEGER });
+  assert.equal(review.packet.metrics.inputTokens, 9);
+  assert.equal(review.packet.metrics.eventCount, 2);
+  assert.equal(review.packet.metrics.durationMs, fixture.execution.state.executionMetrics.durationMs);
   assert.equal(
     review.packet.metrics.relaypactDeclaredInputBytes,
     fixture.execution.relaypactInput.relaypactDeclaredInputBytes
   );
+});
+
+test("reloaded legacy tasks never fill missing measurements from caller values", async () => {
+  const { prepared, execution } = await executeFixture();
+  await writeFile(path.join(prepared.capsule.capsuleRoot, "allowed.txt"), "bounded change\n");
+  const store = createSignedStateStore(prepared.statePath, validateTaskState);
+  await store.withLock(async ({ read, persist }) => {
+    const legacy = await read();
+    const expectedRevision = legacy.stateRevision;
+    delete legacy.executionMetrics;
+    legacy.stateRevision += 1;
+    await persist(legacy, { expectedRevision });
+  });
+  const reloaded = await loadCodexDelegation(prepared.capsule.taskRoot, profileRegistry);
+  const review = await buildHostReviewPacket(reloaded, execution, { durationMs: 100 });
+  const decided = await recordTerminalDecision(reloaded, review, "accept", "desktop-host-1");
+  for (const { packet } of [review, decided]) {
+    for (const key of Object.keys(execution.state.executionMetrics)) assert.equal(packet.metrics[key], "unavailable");
+    assert.equal(packet.metrics.relaypactDeclaredInputBytes, execution.relaypactInput.relaypactDeclaredInputBytes);
+  }
+});
+
+test("editing a valid count outside the signed state store invalidates the review", async () => {
+  const { prepared, execution } = await executeFixture();
+  const state = JSON.parse(await readFile(prepared.statePath, "utf8"));
+  state.executionMetrics.eventCount += 1;
+  await writeFile(prepared.statePath, JSON.stringify(state));
+  await assert.rejects(buildHostReviewPacket(prepared, execution), /integrity|signature/i);
 });
 
 test("host-observed scope breach makes completion ineligible", async () => {
@@ -439,6 +491,21 @@ test("metrics do not infer missing RelayPact byte counts from provider tokens or
   assert.equal(metrics.relaypactDeclaredInputBytes, "unavailable");
 });
 
+test("metrics distinguish unknown, invalid and zero observations", () => {
+  for (const value of [undefined, null, "12", {}, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    const metrics = extractAggregateMetrics({
+      taskId: "task",
+      profile: { fingerprint: "sha256:abc" },
+      execution: { eventCount: value, usage: { input_tokens: value, outputTokens: 0 } },
+      durationMs: value
+    });
+    assert.equal(metrics.eventCount, "unavailable");
+    assert.equal(metrics.durationMs, "unavailable");
+    assert.equal(metrics.inputTokens, "unavailable");
+    assert.equal(metrics.outputTokens, 0);
+  }
+});
+
 test("metrics reject non-integer and unsafe RelayPact byte observations", () => {
   const metrics = extractAggregateMetrics({
     taskId: "task",
@@ -495,7 +562,9 @@ test("terminal host decision archives review evidence before task-scoped cleanup
   );
   await access(fixture.prepared.capsule.taskRoot);
   const archive = await archiveAndCleanupTerminalTask(fixture.prepared, decided, archiveRoot);
-  assert.equal(JSON.parse(await readFile(archive.packetPath, "utf8")).acceptance.status, "accepted");
+  const packet = JSON.parse(await readFile(archive.packetPath, "utf8"));
+  assert.equal(packet.acceptance.status, "accepted");
+  assert.deepEqual(packet.metrics, review.packet.metrics);
   assert.match(await readFile(archive.patchPath, "utf8"), /accepted change/);
   await assert.rejects(access(fixture.prepared.capsule.taskRoot));
   await access(fixture.root);

@@ -12,6 +12,7 @@ import { IMMUTABLE_PRIVATE_CONTROL_PATHS, collectCandidateEvidence, verifySource
 import { resultIdentity } from "../../executor-codex/src/result.mjs";
 import {
   bindTaskSensitiveGrant,
+  codexExecutionMetrics,
   opaqueTaskMetricId,
   readTaskState,
   taskSensitiveGrantMatches
@@ -77,13 +78,6 @@ function boundedInteger(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : "unavailable";
 }
 
-function usageValue(usage, ...keys) {
-  for (const key of keys) {
-    if (Number.isFinite(usage?.[key])) return usage[key];
-  }
-  return undefined;
-}
-
 function boundedRatio(value, maximum) {
   return Number.isFinite(value) && Number.isFinite(maximum) && maximum > 0
     ? Math.min(1, Math.max(0, value / maximum))
@@ -141,8 +135,9 @@ function contextEvidenceFor(prepared, execution) {
   };
 }
 
-export function extractAggregateMetrics({ taskId, profile, execution, durationMs, contextEvidence = undefined }) {
-  const usage = execution.usage;
+export function extractAggregateMetrics({
+  taskId, profile, execution, durationMs, contextEvidence, executionMetrics = codexExecutionMetrics(execution, durationMs)
+}) {
   const relaypactInput = execution.relaypactInput;
   const plan = contextEvidence?.plan;
   const readiness = contextEvidence?.readiness;
@@ -150,12 +145,12 @@ export function extractAggregateMetrics({ taskId, profile, execution, durationMs
     task: opaqueTaskMetricId(taskId),
     profile: profile.fingerprint.slice("sha256:".length, "sha256:".length + 16),
     requestCount: 1,
-    eventCount: Number.isInteger(execution.eventCount) ? execution.eventCount : 0,
-    durationMs: unavailable(durationMs),
-    inputTokens: unavailable(usageValue(usage, "input_tokens", "inputTokens")),
-    outputTokens: unavailable(usageValue(usage, "output_tokens", "outputTokens")),
-    cachedInputTokens: unavailable(usageValue(usage, "cached_input_tokens", "cachedInputTokens")),
-    reasoningTokens: unavailable(usageValue(usage, "reasoning_tokens", "reasoningTokens")),
+    eventCount: boundedInteger(executionMetrics?.eventCount),
+    durationMs: boundedInteger(executionMetrics?.durationMs),
+    inputTokens: boundedInteger(executionMetrics?.inputTokens),
+    outputTokens: boundedInteger(executionMetrics?.outputTokens),
+    cachedInputTokens: boundedInteger(executionMetrics?.cachedInputTokens),
+    reasoningTokens: boundedInteger(executionMetrics?.reasoningTokens),
     relaypactPromptBytes: boundedInteger(relaypactInput?.relaypactPromptBytes),
     relaypactResultSchemaBytes: boundedInteger(relaypactInput?.relaypactResultSchemaBytes),
     relaypactDeclaredInputBytes: boundedInteger(relaypactInput?.relaypactDeclaredInputBytes),
@@ -254,7 +249,7 @@ function sanitizeValidationEvidence(results, sensitiveValues, suppressNarratives
 }
 
 export async function buildHostReviewPacket(prepared, execution, options = {}) {
-  let contextEvidence = contextEvidenceFor(prepared, execution);
+  const contextEvidence = contextEvidenceFor(prepared, execution);
   const validationEnv = Object.freeze(Object.fromEntries(Object.entries(options.validationEnv ?? {})));
   const validationSensitiveValues = Object.values(validationEnv)
     .filter((value) => typeof value === "string" && value.length > 0);
@@ -287,9 +282,6 @@ export async function buildHostReviewPacket(prepared, execution, options = {}) {
     collectCandidateEvidence(prepared.capsule, prepared.envelope.scope, candidateOptions),
     verifySourceUnchanged(prepared.repository, prepared.capsule)
   ]);
-  const relaypactInput = state.relaypactInput ?? execution.relaypactInput ?? null;
-  execution = { ...execution, relaypactInput };
-  contextEvidence = contextEvidenceFor(prepared, execution);
   const canValidate = execution.workerResult.status === "completed" &&
     evidence.baselineConsistent && evidence.scopeBreaches.length === 0 && source.unchanged;
   const privateControlBefore = canValidate
@@ -399,8 +391,9 @@ export async function buildHostReviewPacket(prepared, execution, options = {}) {
     metrics: extractAggregateMetrics({
       taskId: prepared.envelope.taskId,
       profile: prepared.profile,
-      execution,
-      durationMs: options.durationMs,
+      // Only the final signed snapshot can supply measurements, including after a process restart.
+      execution: { relaypactInput: state.relaypactInput },
+      executionMetrics: state.executionMetrics ?? null,
       contextEvidence
     }),
     acceptance: { status: "pending", eligible, decidedBy: null }

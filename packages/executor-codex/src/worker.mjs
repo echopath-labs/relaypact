@@ -13,7 +13,7 @@ import {
   sensitiveUrlValues
 } from "../../core/src/redact.mjs";
 import { failedWorkerResult, validateCodexWorkerResult } from "./result.mjs";
-import { bindTaskSensitiveGrant, taskSensitiveGrantMatches } from "./state.mjs";
+import { bindTaskSensitiveGrant, boundedCodexUsage, taskSensitiveGrantMatches } from "./state.mjs";
 import { workerEnvironment } from "./profile.mjs";
 
 function tomlString(value) {
@@ -443,10 +443,11 @@ export function parseCodexEventStream(stdout, options = {}) {
     if (event.type === "thread.started" && typeof event.thread_id === "string") threadId = event.thread_id;
     if (event.type === "turn.completed") {
       terminalState = "completed";
-      usage = event.usage && typeof event.usage === "object" ? event.usage : null;
+      usage = boundedCodexUsage(event.usage);
     }
     if (event.type === "turn.failed") {
       terminalState = "failed";
+      usage = boundedCodexUsage(event.usage);
       failure = {
         code: typeof event.error?.code === "string"
           ? conciseOutput(event.error.code, 200, sensitiveValues)
@@ -468,7 +469,7 @@ export async function runCodexWorker({ envelope, profile, capsule, statePath = n
   } catch (error) {
     const code = error instanceof DelegationError ? error.code : "codex_home_unavailable";
     const message = error instanceof DelegationError ? error.message : "The task-scoped Codex home could not be prepared.";
-    return { threadId: correction?.threadId ?? null, terminalState: "failed", usage: null, eventCount: 0, workerResult: failedWorkerResult(envelope.taskId, code, message) };
+    return { threadId: correction?.threadId ?? null, terminalState: "failed", usage: null, eventCount: null, workerResult: failedWorkerResult(envelope.taskId, code, message) };
   }
   const sequence = correction?.sequence ?? 0;
   const resultPath = path.join(capsule.controlRoot, `worker-result-${sequence}.json`);
@@ -499,7 +500,7 @@ export async function runCodexWorker({ envelope, profile, capsule, statePath = n
   } catch (error) {
     const code = error instanceof DelegationError ? error.code : "worker_environment_unavailable";
     const message = error instanceof DelegationError ? error.message : "The delegated worker environment could not be prepared.";
-    return { threadId: correction?.threadId ?? null, terminalState: "failed", usage: null, eventCount: 0, workerResult: failedWorkerResult(envelope.taskId, code, message) };
+    return { threadId: correction?.threadId ?? null, terminalState: "failed", usage: null, eventCount: null, workerResult: failedWorkerResult(envelope.taskId, code, message) };
   }
   let relaypactInput;
   try {
@@ -507,7 +508,7 @@ export async function runCodexWorker({ envelope, profile, capsule, statePath = n
   } catch (error) {
     const code = error instanceof DelegationError ? error.code : "relaypact_input_unavailable";
     const message = error instanceof DelegationError ? error.message : "RelayPact declared input could not be measured safely.";
-    return { threadId: correction?.threadId ?? null, terminalState: "failed", usage: null, eventCount: 0, workerResult: failedWorkerResult(envelope.taskId, code, message) };
+    return { threadId: correction?.threadId ?? null, terminalState: "failed", usage: null, eventCount: null, workerResult: failedWorkerResult(envelope.taskId, code, message) };
   }
   let processResult;
   try {
@@ -519,7 +520,7 @@ export async function runCodexWorker({ envelope, profile, capsule, statePath = n
       input: invocation.input
     });
   } catch {
-    return { threadId: correction?.threadId ?? null, terminalState: "failed", usage: null, eventCount: 0, relaypactInput, workerResult: failedWorkerResult(envelope.taskId, "codex_start_failed", "The configured Codex executable could not be started.") };
+    return { threadId: correction?.threadId ?? null, terminalState: "failed", usage: null, eventCount: null, relaypactInput, workerResult: failedWorkerResult(envelope.taskId, "codex_start_failed", "The configured Codex executable could not be started.") };
   }
 
   if (statePath) {
@@ -540,7 +541,7 @@ export async function runCodexWorker({ envelope, profile, capsule, statePath = n
         threadId: correction?.threadId ?? null,
         terminalState: "failed",
         usage: null,
-        eventCount: 0,
+        eventCount: null,
         relaypactInput,
         workerResult: failedWorkerResult(
           envelope.taskId,
@@ -558,7 +559,7 @@ export async function runCodexWorker({ envelope, profile, capsule, statePath = n
       threadId: correction?.threadId ?? null,
       terminalState: "failed",
       usage: null,
-      eventCount: 0,
+      eventCount: null,
       relaypactInput,
       workerResult: failedWorkerResult(envelope.taskId, "codex_output_truncated", "Codex output exceeded the evidence capture bound.")
     };
@@ -568,7 +569,7 @@ export async function runCodexWorker({ envelope, profile, capsule, statePath = n
   try {
     events = parseCodexEventStream(processResult.stdout, { sensitiveValues });
   } catch (error) {
-    return { threadId: correction?.threadId ?? null, terminalState: "failed", usage: null, eventCount: 0, relaypactInput, workerResult: failedWorkerResult(envelope.taskId, error.code, error.message) };
+    return { threadId: correction?.threadId ?? null, terminalState: "failed", usage: null, eventCount: null, relaypactInput, workerResult: failedWorkerResult(envelope.taskId, error.code, error.message) };
   }
   const threadId = events.threadId ?? correction?.threadId ?? null;
   if (!threadId) return { ...events, relaypactInput, workerResult: failedWorkerResult(envelope.taskId, "executor_identity_unavailable", "Codex did not emit a delegated thread identity.") };

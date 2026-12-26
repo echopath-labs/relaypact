@@ -1,8 +1,7 @@
 import { lstat, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import { asDelegationError } from "../../contracts/src/errors.mjs";
+import { asDelegationError, DelegationError } from "../../contracts/src/errors.mjs";
 import { redact } from "../../core/src/redact.mjs";
 
 const SUPPORT_MATRIX_PATH = fileURLToPath(new URL("../../../support-matrix.json", import.meta.url));
@@ -128,7 +127,6 @@ async function supportSummary() {
 }
 
 async function runCodex(options) {
-  const started = performance.now();
   const [{ prepareCodexDelegation, executeCodexDelegation }, { buildHostReviewPacket, persistPendingReview }] = await Promise.all([
     import("../../adapter-codex-codex/src/controller.mjs"),
     import("../../host-codex/src/review.mjs")
@@ -142,13 +140,12 @@ async function runCodex(options) {
     hostInstanceId: options.hostInstanceId
   });
   const execution = await executeCodexDelegation(prepared);
-  const review = await buildHostReviewPacket(prepared, execution, { durationMs: Math.round(performance.now() - started) });
+  const review = await buildHostReviewPacket(prepared, execution);
   const evidence = await persistPendingReview(prepared, review);
   return { taskRoot: prepared.capsule.taskRoot, statePath: prepared.statePath, evidence, reviewPacket: review.packet };
 }
 
 async function correctCodex(options) {
-  const started = performance.now();
   const [{ correctCodexDelegation, loadCodexDelegation }, { buildHostReviewPacket, persistPendingReview }] = await Promise.all([
     import("../../adapter-codex-codex/src/controller.mjs"),
     import("../../host-codex/src/review.mjs")
@@ -165,7 +162,7 @@ async function correctCodex(options) {
     priorResultIdentity: state.resultIdentity,
     prompt
   });
-  const review = await buildHostReviewPacket(prepared, execution, { durationMs: Math.round(performance.now() - started) });
+  const review = await buildHostReviewPacket(prepared, execution);
   const evidence = await persistPendingReview(prepared, review);
   return { taskRoot: prepared.capsule.taskRoot, statePath: prepared.statePath, evidence, reviewPacket: review.packet };
 }
