@@ -334,9 +334,27 @@ node ./bin/relaypact.mjs decide-codex \
   --archive-root /absolute/private/relaypact-archive
 ```
 
-Use `reject` or `abandon` when appropriate. The command rebuilds authoritative
-review evidence, refuses stale or ineligible acceptance, records the terminal
-state, archives the packet and patch, and removes only task-local state.
+Use `reject` or `abandon` when appropriate. The command checks the destination
+and rebuilds host evidence for the current revision. It refuses stale reviews
+and ineligible acceptance. A signed decision binds the terminal packet, patch
+and destination. The host verifies the archive before removing the task.
+
+### Retry an interrupted Codex decision
+
+1. If the destination was invalid and the review remains `awaiting_review`,
+   choose an existing private directory outside both the source repository
+   and the task. Run the decision again after checking the pending review.
+2. If a decision was recorded or the outcome is unclear, retry the exact
+   command on the same host. Keep the original task path, named profile,
+   action, actor and archive directory. This also works after the task
+   directory has moved into cleanup. The original decision is reused.
+3. Use only the returned `review-*` archive. Hidden `.review-*` directories
+   are staging data. A process killed during a write can leave private
+   temporary files. Keep them until the outcome is verified.
+4. If a signature, directory identity or evidence check fails, preserve the
+   remaining files for inspection. Older terminal tasks without signed
+   recovery evidence require manual review. Do not edit lifecycle state,
+   supply a different action or recreate a missing task directory.
 
 Acceptance still does not apply the patch. Applying a reviewed patch and any
 later Git or release action require separate authority.
@@ -438,9 +456,14 @@ CLI help path, which can contact native services or update caches without
 proving account entitlement or price.
 
 Private task state can contain a sanitized source capsule, task-scoped Codex
-home, candidate patch, and review evidence. Terminal decisions archive evidence
-and clean task-local state, but archive retention is not automatic. Do not place
-these directories in a public repository or publicly synchronized folder.
+home, candidate patch, and review evidence. After cleanup, the private state
+root retains a per-task integrity key and a signed completion receipt in
+`.relaypact-integrity`. The receipt keeps archive identifiers, paths, hashes,
+sizes and profile identity so a repeat request can verify the same outcome.
+It contains no patch, prompt, raw events or credential values. Keep the
+integrity directory private along with the archive and apply your retention
+policy once retries are no longer needed. Removing the key or receipt can
+prevent recovery.
 
 ## Glossary
 

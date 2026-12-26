@@ -15,6 +15,7 @@ const TRANSITIONS = {
   failed: new Set()
 };
 const STATE_KEYS = new Set([
+  "terminalReviewFingerprint", "terminalCapsuleFingerprint", "terminalArchive",
   "executionMetrics",
   "schemaVersion", "taskId", "lifecycleState", "hostInstanceId", "executorThreadId",
   "profileName", "profileFingerprint", "capsuleBaseline", "contextManifestFingerprint",
@@ -102,6 +103,14 @@ export function validateTaskState(state) {
   if (
     unknown.length > 0 ||
     state.schemaVersion !== "1.0.0" ||
+    (state.terminalReviewFingerprint !== undefined && (
+      !["accepted", "rejected", "abandoned"].includes(state.lifecycleState) ||
+      !/^sha256:[a-f0-9]{64}$/u.test(state.terminalReviewFingerprint)
+    )) ||
+    (state.terminalCapsuleFingerprint !== undefined && (!state.terminalReviewFingerprint ||
+      !/^[0-9a-f]{64}$/u.test(state.terminalCapsuleFingerprint))) ||
+    (state.terminalArchive !== undefined && (!state.terminalCapsuleFingerprint ||
+      !state.terminalArchive?.destination?.rootId || !state.terminalArchive?.staged?.directoryId)) ||
     !Object.hasOwn(TRANSITIONS, state.lifecycleState) ||
     requiredStrings.some((key) => !nonemptyString(state[key])) ||
     optionalStrings.some((key) => state[key] !== null && !nonemptyString(state[key])) ||
@@ -122,7 +131,7 @@ export function validateTaskState(state) {
   return state;
 }
 
-function taskStateStore(statePath) {
+export function taskStateStore(statePath) {
   return createSignedStateStore(statePath, validateTaskState);
 }
 
@@ -238,7 +247,9 @@ export async function transitionTaskStateMatching(statePath, next, expected, upd
     if (mismatches.length > 0) {
       throw new DelegationError("stale_review", `Review no longer matches current task state: ${mismatches.join(", ")}.`);
     }
-    return transitionUnlocked(statePath, state, next, updates);
+    // Stage the exact evidence only after winning the revision check, under the same lock.
+    const changes = typeof updates === "function" ? await updates(state) : updates;
+    return transitionUnlocked(statePath, state, next, changes);
   });
 }
 

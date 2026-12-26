@@ -168,22 +168,29 @@ async function correctCodex(options) {
 }
 
 async function decideCodex(options) {
-  const [{ loadCodexDelegation }, { archiveAndCleanupTerminalTask, recordTerminalDecision }] = await Promise.all([
+  const [{ loadCodexDelegation }, { retryCodexCleanup, finishCodexDecision, recordTerminalDecision }] = await Promise.all([
     import("../../adapter-codex-codex/src/controller.mjs"),
     import("../../host-codex/src/actions.mjs")
   ]);
   const profileRegistry = await readJson(options.profiles);
-  const prepared = await loadCodexDelegation(resolve(options.taskRoot), profileRegistry);
+  const taskRoot = resolve(options.taskRoot);
+  const request = { action: options.action, actor: options.actor, archiveRoot: resolve(options.archiveRoot) };
+  const recovered = await retryCodexCleanup(taskRoot, profileRegistry, request);
+  if (recovered) return recovered;
+  const prepared = await loadCodexDelegation(taskRoot, profileRegistry);
   const state = await readJson(prepared.statePath);
+  if (state.terminalArchive) return finishCodexDecision(prepared, request);
+  if (["accepted", "rejected", "abandoned"].includes(state.lifecycleState)) {
+    throw new DelegationError("cleanup_refused", "The terminal task lacks signed recovery evidence. Keep it for manual review.");
+  }
   const suffix = String(state.correctionSequence);
   const evidenceRoot = resolve(prepared.capsule.taskRoot, "evidence");
   const review = {
     packet: await readJson(resolve(evidenceRoot, `host-review-packet-${suffix}.json`)),
     candidatePatch: await readBoundedText(resolve(evidenceRoot, `candidate-${suffix}.patch`), 64 * 1024 * 1024, "Candidate patch")
   };
-  const decided = await recordTerminalDecision(prepared, review, options.action, options.actor);
-  const archive = await archiveAndCleanupTerminalTask(prepared, decided, resolve(options.archiveRoot));
-  return { action: options.action, lifecycleState: decided.packet.lifecycleState, acceptance: decided.packet.acceptance, archive };
+  await recordTerminalDecision(prepared, review, request.action, request.actor, { archiveRoot: request.archiveRoot });
+  return finishCodexDecision(prepared, request);
 }
 
 async function runWorkBuddy(options) {

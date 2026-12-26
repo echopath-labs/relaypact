@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createGitRepository, makeEnvelope } from "./helpers.mjs";
 import { runDoctor } from "../packages/cli/src/doctor.mjs";
+import { taskStateStore } from "../packages/executor-codex/src/state.mjs";
 
 const execFileAsync = promisify(execFile);
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -161,15 +162,20 @@ test("doctor blocks unavailable codex exec and sanitizes malformed, timed-out, a
   }
 });
 
-test("Skill-local wrapper completes fake Codex execution through pending review", async (context) => {
+async function pendingCodex(context, execution = {}) {
   const repository = await createGitRepository();
   const privateRoot = await mkdtemp(path.join(os.tmpdir(), "relaypact-cli-codex-"));
+  context.after(async () => {
+    await rm(repository, { recursive: true, force: true });
+    await rm(privateRoot, { recursive: true, force: true });
+  });
   const stateRoot = await mkdtemp(path.join(privateRoot, "state-"));
-  const archiveRoot = await mkdtemp(path.join(privateRoot, "archive-"));
+  const archiveRoot = await realpath(await mkdtemp(path.join(privateRoot, "archive-")));
   const envelopePath = path.join(privateRoot, "envelope.json");
   const profilesPath = path.join(privateRoot, "profiles.json");
   await writeFile(envelopePath, JSON.stringify(makeEnvelope(repository, {
     executionProfile: "fake-worker",
+    execution,
     scope: {
       readablePaths: ["README.md"],
       allowedPaths: ["allowed.txt"],
@@ -188,39 +194,143 @@ test("Skill-local wrapper completes fake Codex execution through pending review"
       }
     }
   }));
-  try {
-    const { stdout } = await execFileAsync(process.execPath, [
-      wrapper,
-      "run-codex",
-      "--envelope", envelopePath,
-      "--profiles", profilesPath,
-      "--state-root", stateRoot,
-      "--host-instance", "fake-host-instance"
-    ], { cwd: os.tmpdir(), maxBuffer: 8 * 1024 * 1024 });
-    const result = JSON.parse(stdout);
-    assert.equal(result.reviewPacket.lifecycleState, "awaiting_review");
-    assert.equal(result.reviewPacket.acceptance.status, "pending");
-    assert.equal(result.reviewPacket.acceptance.eligible, true);
-    assert.deepEqual(result.reviewPacket.hostObserved.changedPaths, ["allowed.txt"]);
-    assert.match(await readFile(result.evidence.patchPath, "utf8"), /allowed\.txt/u);
-    const decision = JSON.parse((await execFileAsync(process.execPath, [
-      wrapper,
-      "decide-codex",
-      "--task-root", result.taskRoot,
-      "--profiles", profilesPath,
-      "--action", "accept",
-      "--actor", "fake-host-instance",
-      "--archive-root", archiveRoot
-    ], { cwd: os.tmpdir(), maxBuffer: 8 * 1024 * 1024 })).stdout);
-    assert.equal(decision.lifecycleState, "accepted");
-    assert.equal(decision.acceptance.status, "accepted");
-    assert.match(await readFile(decision.archive.patchPath, "utf8"), /allowed\.txt/u);
-    await assert.rejects(access(result.taskRoot), (error) => error.code === "ENOENT");
-  } finally {
-    await rm(repository, { recursive: true, force: true });
-    await rm(privateRoot, { recursive: true, force: true });
+  // Inject filesystem failures only into the selected CLI process, never into the test runner.
+  const invoke = async (args, preload) => {
+    const flags = preload ? ["--import", "data:text/javascript," + encodeURIComponent(`
+      import fs from "node:fs/promises";
+      import path from "node:path";
+      import { syncBuiltinESMExports } from "node:module";
+      ${preload}
+      syncBuiltinESMExports();
+    `)] : [];
+    const { stdout } = await execFileAsync(process.execPath, [...flags, wrapper, ...args],
+      { cwd: os.tmpdir(), maxBuffer: 8 * 1024 * 1024 });
+    return JSON.parse(stdout);
+  };
+  const result = await invoke(["run-codex", "--envelope", envelopePath, "--profiles", profilesPath,
+    "--state-root", stateRoot, "--host-instance", "fake-host-instance"]);
+  assert.equal(result.reviewPacket.lifecycleState, "awaiting_review");
+  assert.equal(result.reviewPacket.acceptance.status, "pending");
+  if (execution.exposureMode !== "trusted-worktree") assert.equal(result.reviewPacket.acceptance.eligible, true);
+  assert.deepEqual(result.reviewPacket.hostObserved.changedPaths, ["allowed.txt"]);
+  const patch = await readFile(result.evidence.patchPath, "utf8");
+  assert.match(patch, /allowed\.txt/u);
+  const decide = ({ action = "accept", actor = "fake-host-instance", root = archiveRoot, preload } = {}) =>
+    invoke(["decide-codex", "--task-root", result.taskRoot, "--profiles", profilesPath,
+      "--action", action, "--actor", actor, "--archive-root", root], preload);
+  async function verify(decision, expected) {
+    assert.equal(decision.lifecycleState, expected);
+    assert.equal(decision.acceptance.status, expected);
+    assert.equal(decision.acceptance.decidedBy, "fake-host-instance");
+    assert.deepEqual(await readdir(archiveRoot), [path.basename(decision.archive.archivePath)]);
+    assert.equal(await readFile(decision.archive.patchPath, "utf8"), patch);
+    const packet = JSON.parse(await readFile(decision.archive.packetPath, "utf8"));
+    assert.deepEqual(packet.acceptance, decision.acceptance);
+    assert.deepEqual(packet.metrics, result.reviewPacket.metrics);
+    assert.equal(packet.metrics.eventCount, 2);
+    assert.equal(packet.metrics.inputTokens, 9);
+    assert.equal(packet.metrics.outputTokens, 0);
+    assert.ok(Number.isSafeInteger(packet.metrics.durationMs));
+    await assert.rejects(access(result.taskRoot), { code: "ENOENT" });
+    assert.equal((await execFileAsync("git", ["status", "--porcelain"], { cwd: repository })).stdout, "");
   }
-  context.diagnostic("Skill-local wrapper used fake Codex without Pi or provider configuration.");
+  return { ...result, decide, verify, privateRoot, archiveRoot, profilesPath, repository };
+}
+
+for (const [action, expected] of [["accept", "accepted"], ["reject", "rejected"], ["abandon", "abandoned"]]) {
+  test(`Codex CLI ${action} keeps review pending after invalid destinations and permits a corrected retry`, async t => {
+    const fixture = await pendingCodex(t);
+    const link = path.join(fixture.privateRoot, "link");
+    await symlink(fixture.archiveRoot, link, "dir");
+    const original = await readFile(fixture.statePath, "utf8");
+    for (const root of [path.join(fixture.privateRoot, "missing"), link, fixture.taskRoot, fixture.repository]) {
+      await assert.rejects(fixture.decide({ action, root }), error =>
+        error.code === 1 && JSON.parse(error.stderr).error.code === "invalid_archive_root");
+      const current = await readFile(fixture.statePath, "utf8");
+      assert.equal(JSON.parse(current).lifecycleState, "awaiting_review");
+      assert.equal(current, original);
+    }
+    await fixture.verify(await fixture.decide({ action }), expected);
+  });
+}
+
+test("Codex CLI can retry after a partial archive patch write fails", async t => {
+  const { decide, verify, privateRoot, archiveRoot, statePath } = await pendingCodex(t);
+  const marker = path.join(privateRoot, "write-failed");
+  const preload = `
+    const write = fs.writeFile;
+    fs.writeFile = async (file, ...args) => {
+      if (path.basename(String(file)) === "candidate.patch" && String(file).startsWith(${JSON.stringify(archiveRoot)})) {
+        await write(file, "partial", args[1]);
+        await write(${JSON.stringify(marker)}, "injected");
+        throw Object.assign(new Error("archive write failed"), { code: "ENOSPC" });
+      }
+      return write(file, ...args);
+    };
+  `;
+  await assert.rejects(decide({ preload }), { code: 1 });
+  await access(marker);
+  assert.equal(JSON.parse(await readFile(statePath, "utf8")).lifecycleState, "accepted");
+  assert.deepEqual(await readdir(archiveRoot), []);
+  await assert.rejects(decide({ action: "reject" }));
+  await assert.rejects(decide({ preload: `
+    const rename = fs.rename;
+    fs.rename = (from, to) => {
+      if (to.endsWith(".cleanup.json")) throw Object.assign(new Error("receipt write failed"), { code: "ENOSPC" });
+      return rename(from, to);
+    };
+  ` }), { code: 1 });
+  assert.deepEqual(await readdir(archiveRoot), []);
+  await verify(await decide(), "accepted");
+});
+
+test("Codex CLI resumes only the original decision after partial cleanup in another process", async t => {
+  const { decide, verify, taskRoot, archiveRoot, privateRoot, profilesPath } = await pendingCodex(t);
+  // Interrupt only the child CLI, after its task was quarantined and state was removed.
+  const preload = `
+    const remove = fs.rm;
+    fs.rm = async (file, options) => {
+      if (String(file).startsWith(${JSON.stringify(taskRoot + ".cleanup-")})) {
+        await remove(path.join(file, "state.json"));
+        process.exit(86);
+      }
+      return remove(file, options);
+    };
+  `;
+  await assert.rejects(decide({ preload }), { code: 86 });
+  const parent = path.dirname(taskRoot);
+  const quarantine = path.join(parent, (await readdir(parent)).find(name => name.startsWith(path.basename(taskRoot) + ".cleanup-")));
+  const [name] = await readdir(archiveRoot);
+  const archive = path.join(archiveRoot, name);
+  const packetPath = path.join(archive, "host-review-packet.json");
+  const packet = await readFile(packetPath, "utf8");
+  const refused = async options => {
+    await assert.rejects(decide(options), error => error.code === 1 && JSON.parse(error.stderr).status === "failed");
+    await access(quarantine);
+    assert.deepEqual(await readdir(archiveRoot), [name]);
+  };
+  await refused({ actor: "other-host" });
+  await refused({ action: "reject" });
+  await refused({ root: await mkdtemp(path.join(privateRoot, "other-")) });
+  await mkdir(taskRoot);
+  await refused();
+  await rm(taskRoot, { recursive: true });
+  for (const [file, change] of [
+    [taskStateStore(path.join(taskRoot, "state.json")).recoveryPath, text => text.replace("hmac-sha256:", "changed:")],
+    [profilesPath, text => text.replace("fake-model", "other-model")],
+    [path.join(archive, "candidate.patch"), text => text + "changed"],
+    [packetPath, text => text.replace("fake-host-instance", "other-host")]
+  ]) {
+    const original = await readFile(file, "utf8");
+    const changed = change(original);
+    assert.notEqual(changed, original);
+    await writeFile(file, changed);
+    await refused();
+    await writeFile(file, original);
+  }
+  await verify(await decide(), "accepted");
+  assert.equal(await readFile(packetPath, "utf8"), packet);
+  await assert.rejects(access(quarantine), { code: "ENOENT" });
 });
 
 test("all execution commands map blocked to 2 and unknown outcomes fail closed", async () => {
