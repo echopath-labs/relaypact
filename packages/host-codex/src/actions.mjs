@@ -355,7 +355,10 @@ async function completeCleanup(store, statePath, receipt, request, destination) 
     const { capsule, gitRoot, integrity, fingerprint } = pending;
     if (capsule.taskRoot !== taskRoot) refuse();
     if (original) {
-      if (!original.isDirectory() || (await store.read()).integrity !== integrity) refuse();
+      if (!original.isDirectory()) refuse();
+      const state = await store.read();
+      if (state.integrity !== integrity) refuse();
+      const privateStage = state.terminalArchive?.staged;
       let removed = false;
       if (capsule.mode === "trusted-worktree") {
         const worktree = await inspect(capsule.capsuleRoot);
@@ -366,10 +369,13 @@ async function completeCleanup(store, statePath, receipt, request, destination) 
       if (!removed && fingerprint && await capsuleFingerprint(capsule) !== fingerprint) refuse();
       if (staged) {
         if (await inspect(finalPath)) refuse();
+        if (privateStage) await verifyArchive(privateStage, true);
         await rename(stagedPath, finalPath);
         await verifyArchive(binding);
         if (fingerprint && await capsuleFingerprint(capsule) !== fingerprint) refuse();
       }
+      // The capsule fingerprint excludes the task-local archive. It can change during publication.
+      if (privateStage) await verifyArchive(privateStage, true);
     } else if (staged) refuse();
     try {
       if (original) await cleanupCapsule(capsule, { gitRoot }, binding.id);

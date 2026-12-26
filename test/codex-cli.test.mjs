@@ -544,6 +544,64 @@ test("Codex CLI publishes the original staged evidence after a crash at the deci
   assert.deepEqual(await decide({ action: "reject" }), decision);
 });
 
+test("Codex CLI rechecks private evidence before publishing an archive from a receipt", async t => {
+  const { decide, verify, taskRoot, archiveRoot, statePath } = await pendingCodex(t);
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = async (from, to) => {
+      await rename(from, to);
+      if (to.endsWith(".cleanup.json")) process.exit(87);
+    };
+  `;
+  await assert.rejects(decide({ action: "reject", preload }), { code: 87 });
+  const state = await readFile(statePath, "utf8");
+  const dir = path.join(taskRoot, ".review-" + JSON.parse(state).terminalArchive.staged.id);
+  const [name] = await readdir(archiveRoot);
+  assert.match(name, /^\.review-/u);
+  for (const file of ["candidate.patch", "host-review-packet.json"]) {
+    const local = path.join(dir, file);
+    const original = await readFile(local);
+    const changed = Buffer.from(original);
+    changed[0] ^= 1;
+    await writeFile(local, changed);
+    await assert.rejects(decide({ action: "reject" }), decisionFailure("cleanup_refused"));
+    assert.deepEqual(await readFile(local), changed);
+    assert.deepEqual(await readdir(archiveRoot), [name]);
+    assert.deepEqual(await readFile(path.join(archiveRoot, name, file)), original);
+    assert.equal(await readFile(statePath, "utf8"), state);
+    await writeFile(local, original);
+  }
+  await verify(await decide({ action: "reject" }), "rejected");
+});
+
+test("Codex CLI keeps private evidence changed during archive rename and on cleanup retry", async t => {
+  const { decide, verify, taskRoot, archiveRoot, statePath } = await pendingCodex(t, {
+    exposureMode: "trusted-worktree", trustedWorktreeAcknowledged: true
+  });
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = async (from, to) => {
+      await rename(from, to);
+      if (path.basename(to).startsWith("review-")) {
+        const state = JSON.parse(await fs.readFile(${JSON.stringify(statePath)}, "utf8"));
+        const dir = path.join(${JSON.stringify(taskRoot)}, ".review-" + state.terminalArchive.staged.id);
+        await fs.writeFile(path.join(dir, "candidate.patch"), "private conflict");
+      }
+    };
+  `;
+  await assert.rejects(decide({ action: "abandon", preload }), decisionFailure("cleanup_refused"));
+  const state = JSON.parse(await readFile(statePath, "utf8"));
+  const local = path.join(taskRoot, ".review-" + state.terminalArchive.staged.id, "candidate.patch");
+  const [name] = await readdir(archiveRoot);
+  assert.match(name, /^review-/u);
+  await assert.rejects(decide({ action: "abandon" }), decisionFailure("cleanup_refused"));
+  assert.equal(await readFile(local, "utf8"), "private conflict");
+  await access(path.join(taskRoot, "worktree", "allowed.txt"));
+  await writeFile(local, await readFile(path.join(archiveRoot, name, "candidate.patch")));
+  await verify(await decide({ action: "abandon" }), "abandoned");
+  assert.deepEqual(await readdir(archiveRoot), [name]);
+});
+
 test("Codex CLI refuses a missing trusted worktree while the archive is still staged", async t => {
   const { decide, verify, taskRoot, archiveRoot } = await pendingCodex(t, {
     exposureMode: "trusted-worktree", trustedWorktreeAcknowledged: true
