@@ -365,7 +365,9 @@ Do not rerun the worker to repair a decision. For a safe retry, follow these ste
    directory has moved into cleanup. The original decision is reused.
 3. Use only the returned `review-*` archive. Hidden `.review-*` directories
    are staging data. A process killed during a write can leave private
-   temporary files. Keep them until the outcome is verified.
+   temporary files. If verification fails, leave the staging directory and
+   both evidence files intact for inspection. Replacing a file with an
+   identical copy can still invalidate its recorded identity.
 4. If a signature, directory identity or evidence check fails, preserve the
    remaining files for inspection. Older terminal tasks without signed
    recovery evidence require manual review. Do not edit lifecycle state,

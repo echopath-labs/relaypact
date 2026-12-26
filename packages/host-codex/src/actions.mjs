@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DelegationError } from "../../contracts/src/errors.mjs";
 import { keyedFingerprint } from "../../core/src/signed-state.mjs";
@@ -193,30 +193,73 @@ function digest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-async function verifiedText(file, size, hash) {
+function privateFileId(info) {
+  if (!info?.isFile() || info.nlink !== 1 || (info.mode & 0o077)) refuse();
+  return `${info.dev}:${info.ino}`;
+}
+
+async function checkUnchangedFile(file, before) {
+  const after = await inspect(file);
+  if (privateFileId(after) !== privateFileId(before) || after.size !== before.size ||
+      after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) refuse();
+}
+
+async function verifiedText(file, size, hash, expectedId) {
   const info = await inspect(file);
-  if (!info?.isFile() || info.nlink !== 1 || info.size !== size || (info.mode & 0o077)) refuse();
+  const id = privateFileId(info);
+  // Older signed bindings have content digests but no per-file identities.
+  if (info.size !== size || (expectedId !== undefined && id !== expectedId)) refuse();
   const bytes = await readFile(file);
   if (digest(bytes) !== hash) refuse();
+  await checkUnchangedFile(file, info);
   return bytes.toString("utf8");
+}
+
+async function checkArchiveDirectory(binding, archivePath) {
+  const info = await inspect(archivePath);
+  if (!info || directoryId(info) !== binding.directoryId || (info.mode & 0o077) ||
+      await realpath(archivePath) !== archivePath || directoryId(await inspect(binding.root)) !== binding.rootId) refuse();
 }
 
 async function verifyArchive(binding, staged = false) {
   const { archivePath, packetPath, patchPath } = archivePaths(binding, staged);
-  const info = await inspect(archivePath);
-  if (!info || directoryId(info) !== binding.directoryId || (info.mode & 0o077) ||
-      await realpath(archivePath) !== archivePath || directoryId(await inspect(binding.root)) !== binding.rootId) refuse();
-  const packet = JSON.parse(await verifiedText(packetPath, binding.packetBytes, binding.packetHash));
-  const candidatePatch = await verifiedText(patchPath, binding.patchBytes, binding.patchHash);
-  if (directoryId(await inspect(archivePath)) !== binding.directoryId) refuse();
+  await checkArchiveDirectory(binding, archivePath);
+  const packet = JSON.parse(await verifiedText(packetPath, binding.packetBytes, binding.packetHash, binding.packetId));
+  const candidatePatch = await verifiedText(patchPath, binding.patchBytes, binding.patchHash, binding.patchId);
+  await checkArchiveDirectory(binding, archivePath);
   return { packet, candidatePatch };
 }
 
-async function discardStaging(binding) {
+async function discardStaging(binding, interrupted) {
   const { archivePath, packetPath, patchPath } = archivePaths(binding, true);
-  // Never recursively remove an unverified or replaced staging directory.
-  if (directoryId(await inspect(archivePath)) !== binding.directoryId || await realpath(archivePath) !== archivePath) return;
-  for (const file of [packetPath, patchPath]) await unlink(file).catch(() => {});
+  await checkArchiveDirectory(binding, archivePath);
+  const files = [
+    [packetPath, binding.packetId, binding.packetBytes, binding.packetHash],
+    [patchPath, binding.patchId, binding.patchBytes, binding.patchHash]
+  ];
+  const verified = [];
+  // Check both files before deleting either. Only the interrupted write may be a prefix.
+  for (const [file, id, size, hash] of files) {
+    const info = await inspect(file);
+    if (!id) {
+      if (info) refuse();
+      continue;
+    }
+    if (privateFileId(info) !== id) refuse();
+    if (file === interrupted?.file) {
+      const expected = Buffer.from(interrupted.content);
+      if (info.size > expected.length) refuse();
+      await verifiedText(file, info.size, digest(expected.subarray(0, info.size)), id);
+    } else {
+      await verifiedText(file, size, hash, id);
+    }
+    verified.push([file, info]);
+  }
+  for (const [file, info] of verified) {
+    await checkArchiveDirectory(binding, archivePath);
+    await checkUnchangedFile(file, info);
+    await unlink(file);
+  }
   await rmdir(archivePath).catch(() => {});
 }
 
@@ -232,16 +275,23 @@ async function stageArchive(destination, packet, candidatePatch = "") {
   await mkdir(archivePath, { mode: 0o700 });
   binding.directoryId = directoryId(await lstat(archivePath));
   if (!binding.directoryId || await realpath(archivePath) !== archivePath) refuse();
-  try {
-    for (const [file, content] of [[packetPath, packetText], [patchPath, candidatePatch]]) {
-      await writeFile(file, content, { flag: "wx", mode: 0o600 });
+  for (const [file, key, content] of [[packetPath, "packetId", packetText], [patchPath, "patchId", candidatePatch]]) {
+    try {
+      const handle = await open(file, "wx", 0o600);
+      try {
+        binding[key] = privateFileId(await handle.stat());
+        await handle.writeFile(content);
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      await discardStaging(binding, { file, content });
+      throw error;
     }
-    await verifyArchive(binding, true);
-    return binding;
-  } catch (error) {
-    await discardStaging(binding);
-    throw error;
   }
+  // Keep the staging directory intact if verification cannot confirm both files.
+  await verifyArchive(binding, true);
+  return binding;
 }
 
 function matchDecision(state, review) {

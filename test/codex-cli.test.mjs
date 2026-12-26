@@ -267,20 +267,29 @@ function decisionFailure(code, ...messages) {
   };
 }
 
+function injectPatchWrite(root, body) {
+  return `
+    const open = fs.open;
+    fs.open = async (file, ...args) => {
+      const handle = await open(file, ...args);
+      if (path.basename(String(file)) === "candidate.patch" && String(file).startsWith(${JSON.stringify(root + path.sep)})) {
+        const write = handle.writeFile.bind(handle);
+        handle.writeFile = async content => { ${body} };
+      }
+      return handle;
+    };
+  `;
+}
+
 test("Codex CLI rechecks archive directory identity before signing a decision", async t => {
   const { decide, verify, taskRoot, statePath, archiveRoot } = await pendingCodex(t);
   const original = await readFile(statePath);
-  const preload = `
-    const write = fs.writeFile;
-    fs.writeFile = async (file, ...args) => {
-      await write(file, ...args);
-      if (path.basename(String(file)) === "candidate.patch" && String(file).startsWith(${JSON.stringify(taskRoot + path.sep)})) {
-        const root = ${JSON.stringify(archiveRoot)};
-        await fs.rename(root, root + "-old");
-        await fs.mkdir(root, { mode: 0o700 });
-      }
-    };
-  `;
+  const preload = injectPatchWrite(taskRoot, `
+    await write(content);
+    const root = ${JSON.stringify(archiveRoot)};
+    await fs.rename(root, root + "-old");
+    await fs.mkdir(root, { mode: 0o700 });
+  `);
   await assert.rejects(decide({ preload }), decisionFailure("invalid_archive_root", /No decision was recorded/u));
   assert.deepEqual(await readFile(statePath), original);
   assert.deepEqual(await readdir(archiveRoot), []);
@@ -367,20 +376,89 @@ test("Codex CLI reports verified archival separately from interrupted cleanup", 
   assert.deepEqual(await readdir(archiveRoot), [name]);
 });
 
+test("Codex CLI preserves a changed private packet without committing a decision", async t => {
+  const { decide, taskRoot, archiveRoot, statePath } = await pendingCodex(t);
+  const before = await readFile(statePath);
+  const preload = injectPatchWrite(taskRoot, `
+    await write(content);
+    await fs.writeFile(path.join(path.dirname(file), "host-review-packet.json"), "private conflict");
+  `);
+  await assert.rejects(decide({ preload }), decisionFailure("cleanup_refused"));
+  assert.deepEqual(await readFile(statePath), before);
+  assert.deepEqual(await readdir(archiveRoot), []);
+  const [dir] = (await readdir(taskRoot)).filter(name => name.startsWith(".review-"));
+  assert.equal(await readFile(path.join(taskRoot, dir, "host-review-packet.json"), "utf8"), "private conflict");
+  await access(path.join(taskRoot, dir, "candidate.patch"));
+});
+
+for (const fault of ["verification", "receipt", "replacement"]) {
+  test(`Codex CLI preserves conflicting staging evidence during ${fault}`, async t => {
+    const { decide, archiveRoot, taskRoot, statePath } = await pendingCodex(t);
+    const preload = `
+      const root = ${JSON.stringify(archiveRoot)};
+      const fault = ${JSON.stringify(fault)};
+      const read = fs.readFile;
+      const rename = fs.rename;
+      fs.readFile = async (file, ...args) => {
+        if (fault === "verification" && String(file).startsWith(root + path.sep) &&
+            path.basename(String(file)) === "host-review-packet.json") {
+          await fs.writeFile(file, "conflicting packet");
+        }
+        return read(file, ...args);
+      };
+      fs.rename = async (from, to) => {
+        if (fault !== "verification" && String(to).endsWith(".cleanup.json")) {
+          const [name] = await fs.readdir(root);
+          const patch = path.join(root, name, "candidate.patch");
+          if (fault === "replacement") {
+            await rename(patch, patch + ".old");
+            await fs.copyFile(patch + ".old", patch);
+          } else {
+            await fs.writeFile(patch, "conflicting patch");
+          }
+          throw Object.assign(new Error("PRIVATE-DIAGNOSTIC"), { code: "ENOSPC" });
+        }
+        return rename(from, to);
+      };
+    `;
+    await assert.rejects(decide({ preload }), decisionFailure("cleanup_refused"));
+    assert.equal(JSON.parse(await readFile(statePath, "utf8")).lifecycleState, "accepted");
+    await access(path.join(taskRoot, "capsule", "allowed.txt"));
+    const names = await readdir(archiveRoot);
+    assert.equal(names.length, 1);
+    assert.match(names[0], /^\.review-/u);
+    const dir = path.join(archiveRoot, names[0]);
+    const packet = await readFile(path.join(dir, "host-review-packet.json"), "utf8");
+    const patch = await readFile(path.join(dir, "candidate.patch"), "utf8");
+    if (fault === "verification") assert.equal(packet, "conflicting packet");
+    else assert.equal(JSON.parse(packet).lifecycleState, "accepted");
+    if (fault === "receipt") assert.equal(patch, "conflicting patch");
+    else assert.match(patch, /allowed\.txt/u);
+    if (fault === "replacement") assert.equal(await readFile(path.join(dir, "candidate.patch.old"), "utf8"), patch);
+  });
+}
+
+test("Codex CLI retains both files if an interrupted write contains unrelated bytes", async t => {
+  const { decide, archiveRoot } = await pendingCodex(t);
+  const preload = injectPatchWrite(archiveRoot, `
+    await write("unrelated");
+    throw Object.assign(new Error("PRIVATE-DIAGNOSTIC"), { code: "ENOSPC" });
+  `);
+  await assert.rejects(decide({ preload }), decisionFailure("cleanup_refused"));
+  const [name] = await readdir(archiveRoot);
+  assert.match(name, /^\.review-/u);
+  await access(path.join(archiveRoot, name, "host-review-packet.json"));
+  assert.equal(await readFile(path.join(archiveRoot, name, "candidate.patch"), "utf8"), "unrelated");
+});
+
 test("Codex CLI can retry after a partial archive patch write fails", async t => {
   const { decide, verify, privateRoot, archiveRoot, statePath } = await pendingCodex(t);
   const marker = path.join(privateRoot, "write-failed");
-  const preload = `
-    const write = fs.writeFile;
-    fs.writeFile = async (file, ...args) => {
-      if (path.basename(String(file)) === "candidate.patch" && String(file).startsWith(${JSON.stringify(archiveRoot)})) {
-        await write(file, "partial", args[1]);
-        await write(${JSON.stringify(marker)}, "injected");
-        throw Object.assign(new Error("PRIVATE-DIAGNOSTIC " + file), { code: "ENOSPC" });
-      }
-      return write(file, ...args);
-    };
-  `;
+  const preload = injectPatchWrite(archiveRoot, `
+    await write(Buffer.from(content).subarray(0, 8));
+    await fs.writeFile(${JSON.stringify(marker)}, "injected");
+    throw Object.assign(new Error("PRIVATE-DIAGNOSTIC " + file), { code: "ENOSPC" });
+  `);
   await assert.rejects(decide({ preload }),
     decisionFailure("archive_pending", /decision is recorded/u, /Free disk space/u, /Do not rerun the worker/u));
   await access(marker);
