@@ -374,9 +374,12 @@ Do not rerun the worker to repair a decision. For a safe retry, follow these ste
    supply a different action or recreate a missing task directory.
 
 Keep new work outside the private task directory and its `.cleanup-*`
-quarantine. Once cleanup has moved the task, a retry can delete the
-remaining contents of that quarantine after checking directory identity.
-If you added files there, preserve them separately before retrying.
+quarantine. Before deleting the quarantine, the host checks its identity
+and verifies any remaining task-local review packet and patch. A retry
+can finish a partial deletion even if the task state or one of those files
+is already gone. A conflict returns `cleanup_refused` and leaves the
+remaining evidence in place. Preserve the quarantine and the external
+archive for inspection. Other files in quarantine can still be deleted.
 
 Acceptance still does not apply the patch. Applying a reviewed patch and any
 later Git or release action require separate authority.

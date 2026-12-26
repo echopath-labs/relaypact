@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createGitRepository, makeEnvelope } from "./helpers.mjs";
 import { runDoctor } from "../packages/cli/src/doctor.mjs";
+import { keyedFingerprint } from "../packages/core/src/signed-state.mjs";
 import { taskStateStore } from "../packages/executor-codex/src/state.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -647,6 +648,152 @@ test("Codex CLI preserves legacy terminal tasks without recovery evidence", asyn
   await assert.rejects(decide());
   assert.equal(await readFile(statePath, "utf8"), original);
   assert.deepEqual(await readdir(archiveRoot), []);
+});
+
+async function interruptedQuarantine(t, action = "accept") {
+  const fixture = await pendingCodex(t);
+  const { taskRoot, archiveRoot, statePath, decide } = fixture;
+  const preload = `
+    const remove = fs.rm;
+    fs.rm = async (file, options) => {
+      if (String(file).startsWith(${JSON.stringify(taskRoot + ".cleanup-")})) {
+        throw Object.assign(new Error("interrupted cleanup"), { code: "EIO" });
+      }
+      return remove(file, options);
+    };
+  `;
+  await assert.rejects(decide({ action, preload }), decisionFailure("cleanup_pending"));
+  const receiptPath = taskStateStore(statePath).recoveryPath;
+  const { receipt } = JSON.parse(await readFile(receiptPath, "utf8"));
+  const quarantine = taskRoot + ".cleanup-" + receipt.binding.id;
+  const local = path.join(quarantine, ".review-" + receipt.binding.finalId);
+  const archive = path.join(archiveRoot, "review-" + receipt.binding.finalId);
+  await assert.rejects(access(taskRoot), { code: "ENOENT" });
+  return { ...fixture, receipt, receiptPath, quarantine, local, archive, retry: () => decide({ action }) };
+}
+
+for (const file of ["candidate.patch", "host-review-packet.json"]) {
+  for (const partial of [false, true]) {
+    test(`Codex CLI preserves a changed ${file} in ${partial ? "partly removed" : "intact"} quarantine`, async t => {
+      const { receiptPath, quarantine, local, archive, retry, verify } =
+        await interruptedQuarantine(t, partial ? "reject" : "accept");
+      const other = file === "candidate.patch" ? "host-review-packet.json" : "candidate.patch";
+      if (partial) {
+        await rm(path.join(quarantine, "state.json"));
+        await rm(path.join(local, other));
+      }
+      const receipt = await readFile(receiptPath);
+      const target = path.join(local, file);
+      const original = await readFile(target);
+      const changed = Buffer.from(original);
+      changed[0] ^= 1;
+      await writeFile(target, changed);
+      await assert.rejects(retry(), decisionFailure("cleanup_refused", /Preserve/u));
+      assert.deepEqual(await readFile(target), changed);
+      assert.deepEqual(await readFile(path.join(archive, file)), original);
+      assert.deepEqual(await readFile(receiptPath), receipt);
+      if (!partial) assert.deepEqual(await readFile(path.join(local, other)), await readFile(path.join(archive, other)));
+      await writeFile(target, original);
+      await verify(await retry(), partial ? "rejected" : "accepted");
+      await assert.rejects(access(quarantine), { code: "ENOENT" });
+    });
+  }
+}
+
+test("Codex CLI rechecks private evidence after the initial quarantine rename", async t => {
+  const { decide, taskRoot, archiveRoot, verify } = await pendingCodex(t);
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = async (from, to) => {
+      await rename(from, to);
+      if (from === ${JSON.stringify(taskRoot)}) {
+        const state = JSON.parse(await fs.readFile(path.join(to, "state.json"), "utf8"));
+        await fs.writeFile(path.join(to, ".review-" + state.terminalArchive.staged.id, "candidate.patch"), "conflict");
+      }
+    };
+  `;
+  await assert.rejects(decide({ action: "abandon", preload }), decisionFailure("cleanup_refused"));
+  const [name] = await readdir(archiveRoot);
+  const parent = path.dirname(taskRoot);
+  const quarantine = (await readdir(parent)).find(item => item.startsWith(path.basename(taskRoot) + ".cleanup-"));
+  const target = path.join(parent, quarantine, "." + name, "candidate.patch");
+  assert.equal(await readFile(target, "utf8"), "conflict");
+  await writeFile(target, await readFile(path.join(archiveRoot, name, "candidate.patch")));
+  await verify(await decide({ action: "abandon" }), "abandoned");
+});
+
+test("Codex CLI checks surviving identities after state removal and tolerates a removed archive", async t => {
+  const { quarantine, local, privateRoot, retry, verify } = await interruptedQuarantine(t);
+  await rm(path.join(quarantine, "state.json"));
+  const target = path.join(local, "candidate.patch");
+  const saved = path.join(privateRoot, "original");
+  const bytes = await readFile(target);
+  await rename(target, saved);
+  await writeFile(target, bytes, { mode: 0o600 });
+  await assert.rejects(retry(), decisionFailure("cleanup_refused"));
+  assert.deepEqual(await readFile(target), bytes);
+  await rename(saved, target);
+  await rename(local, saved);
+  await mkdir(local, { mode: 0o700 });
+  await assert.rejects(retry(), decisionFailure("cleanup_refused"));
+  await rm(local, { recursive: true });
+  await symlink(saved, local, "dir");
+  await assert.rejects(retry(), decisionFailure("cleanup_refused"));
+  await rm(local);
+  assert.deepEqual(await readFile(path.join(saved, "candidate.patch")), bytes);
+  await verify(await retry(), "accepted");
+  await assert.rejects(access(quarantine), { code: "ENOENT" });
+});
+
+test("Codex CLI rechecks a missing packet if it appears while verifying the surviving patch", async t => {
+  const { local, decide, verify } = await interruptedQuarantine(t);
+  const packet = path.join(local, "host-review-packet.json");
+  await rm(packet);
+  const preload = `
+    const read = fs.readFile;
+    fs.readFile = async (file, ...args) => {
+      const bytes = await read(file, ...args);
+      if (file === ${JSON.stringify(path.join(local, "candidate.patch"))}) {
+        await fs.writeFile(${JSON.stringify(packet)}, "conflict");
+      }
+      return bytes;
+    };
+  `;
+  await assert.rejects(decide({ preload }), decisionFailure("cleanup_refused"));
+  assert.equal(await readFile(packet, "utf8"), "conflict");
+  await rm(packet);
+  await verify(await decide(), "accepted");
+});
+
+test("Codex CLI checks an older receipt with and without the original task state", async t => {
+  const { quarantine, local, statePath, receipt, receiptPath, retry, verify } = await interruptedQuarantine(t);
+  // Earlier receipts bind the local archive name and content, but only the external file identities.
+  delete receipt.pending.privateStage;
+  const signature = await keyedFingerprint(statePath, "codex-terminal-cleanup-v1", receipt);
+  await writeFile(receiptPath, JSON.stringify({ receipt, signature }));
+  const stateFile = path.join(quarantine, "state.json");
+  const state = JSON.parse(await readFile(stateFile, "utf8"));
+  state.terminalArchive.staged.patchId = "different";
+  await writeFile(stateFile, JSON.stringify(state));
+  await assert.rejects(retry(), decisionFailure("cleanup_refused"));
+  assert.deepEqual(JSON.parse(await readFile(stateFile, "utf8")), state);
+  await rm(stateFile);
+  const target = path.join(local, "host-review-packet.json");
+  const original = await readFile(target);
+  await writeFile(target, "conflict");
+  await assert.rejects(retry(), decisionFailure("cleanup_refused"));
+  assert.equal(await readFile(target, "utf8"), "conflict");
+  await writeFile(target, original);
+  await verify(await retry(), "accepted");
+});
+
+test("Codex CLI resumes when only the empty private review directory remains", async t => {
+  const { local, quarantine, retry, verify } = await interruptedQuarantine(t);
+  await rm(path.join(quarantine, "state.json"));
+  await rm(path.join(local, "candidate.patch"));
+  await rm(path.join(local, "host-review-packet.json"));
+  await verify(await retry(), "accepted");
+  await assert.rejects(access(quarantine), { code: "ENOENT" });
 });
 
 test("Codex CLI resumes only the original decision after partial cleanup in another process", async t => {
