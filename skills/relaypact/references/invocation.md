@@ -44,7 +44,7 @@ node <skill-directory>/scripts/relaypact.mjs correct-codex
 
 After independently inspecting the pending review packet and candidate patch,
 record one terminal decision. The archive root must be a pre-existing real
-private directory outside the task root:
+private directory outside the task and source repository.
 
 ```text
 node <skill-directory>/scripts/relaypact.mjs decide-codex
@@ -55,11 +55,21 @@ node <skill-directory>/scripts/relaypact.mjs decide-codex
   --archive-root <private-archive-root>
 ```
 
-Every terminal action rebuilds authoritative host evidence and refuses a stale
+Each new terminal action rebuilds authoritative host evidence and refuses a stale
 packet or candidate patch before it records the decision and archives evidence.
 Acceptance additionally requires current evidence to remain eligible. No
 terminal action applies the candidate patch to the source repository or
 commits, pushes, tags, publishes, or deploys.
+
+On a new decision, an invalid destination leaves the review pending.
+`decision_not_recorded` confirms the review is still pending. For
+`archive_pending` or `cleanup_pending`, resolve the storage problem and
+retry the original command on the same host with the
+same profile, task path, action, actor and archive directory. Keep the private
+integrity directory, including its key and signed receipt. Only use the archive
+returned on success. For `decision_status_unknown` or `cleanup_refused`,
+preserve the evidence for manual review. Do not rerun the worker, edit signed
+state or recreate missing task directories.
 
 ## Cursor direct workspace lifecycle
 

@@ -334,9 +334,48 @@ node ./bin/relaypact.mjs decide-codex \
   --archive-root /absolute/private/relaypact-archive
 ```
 
-Use `reject` or `abandon` when appropriate. The command rebuilds authoritative
-review evidence, refuses stale or ineligible acceptance, records the terminal
-state, archives the packet and patch, and removes only task-local state.
+Use `reject` or `abandon` when appropriate. The command checks the destination
+and rebuilds host evidence for the current revision. It refuses stale reviews
+and ineligible acceptance. A signed decision binds the terminal packet, patch
+and destination. The host verifies the archive before removing the task.
+
+### Retry an interrupted Codex decision
+
+Read `error.code` on stderr before deciding what to do. A failed command can
+leave a recorded decision. Keep the task and archive private.
+
+| Error code | What to do |
+| --- | --- |
+| `invalid_archive_root` | For a pending review, use an existing real private directory outside the task and repository. For a recorded decision, restore access to the original directory without replacing it. |
+| `decision_not_recorded` | The signed review is still pending. Resolve the storage or permissions issue and retry the decision. |
+| `archive_pending` | The decision was recorded. Check disk space, quota and write access, then repeat the identical command. |
+| `cleanup_pending` | The archive was verified. Repeat the identical command to finish cleanup or confirm its completion. |
+| `decision_status_unknown` | Keep both locations intact. Verify the original request and signed evidence before retrying. |
+| `cleanup_refused` | Check the original identity and evidence. Preserve conflicting or incomplete records for manual review. Never force removal. |
+
+Do not rerun the worker to repair a decision. For a safe retry, follow these steps.
+
+1. If the destination was invalid and the review remains `awaiting_review`,
+   choose an existing private directory outside both the source repository
+   and the task. Run the decision again after checking the pending review.
+2. If a decision was recorded and the evidence matches, retry the exact
+   command on the same host. Keep the original task path, named profile,
+   action, actor and archive directory. This also works after the task
+   directory has moved into cleanup. The original decision is reused.
+3. Use only the returned `review-*` archive. Hidden `.review-*` directories
+   are staging data. A process killed during a write can leave private
+   temporary files. If verification fails, leave the staging directory and
+   both evidence files intact for inspection. Replacing a file with an
+   identical copy can still invalidate its recorded identity.
+4. If a signature, directory identity or evidence check fails, preserve the
+   remaining files for inspection. Older terminal tasks without signed
+   recovery evidence require manual review. Do not edit lifecycle state,
+   supply a different action or recreate a missing task directory.
+
+Keep new work outside the private task directory and its `.cleanup-*`
+quarantine. Once cleanup has moved the task, a retry can delete the
+remaining contents of that quarantine after checking directory identity.
+If you added files there, preserve them separately before retrying.
 
 Acceptance still does not apply the patch. Applying a reviewed patch and any
 later Git or release action require separate authority.
@@ -438,9 +477,14 @@ CLI help path, which can contact native services or update caches without
 proving account entitlement or price.
 
 Private task state can contain a sanitized source capsule, task-scoped Codex
-home, candidate patch, and review evidence. Terminal decisions archive evidence
-and clean task-local state, but archive retention is not automatic. Do not place
-these directories in a public repository or publicly synchronized folder.
+home, candidate patch, and review evidence. After cleanup, the private state
+root retains a per-task integrity key and a signed completion receipt in
+`.relaypact-integrity`. The receipt keeps archive identifiers, paths, hashes,
+sizes and profile identity so a repeat request can verify the same outcome.
+It contains no patch, prompt, raw events or credential values. Keep the
+integrity directory private along with the archive and apply your retention
+policy once retries are no longer needed. Removing the key or receipt can
+prevent recovery.
 
 ## Glossary
 
