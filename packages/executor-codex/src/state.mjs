@@ -15,6 +15,7 @@ const TRANSITIONS = {
   failed: new Set()
 };
 const STATE_KEYS = new Set([
+  "executionMetrics",
   "schemaVersion", "taskId", "lifecycleState", "hostInstanceId", "executorThreadId",
   "profileName", "profileFingerprint", "capsuleBaseline", "contextManifestFingerprint",
   "privateControlFingerprint", "resultIdentity", "workerSensitiveGrantFingerprint",
@@ -25,6 +26,46 @@ const SENSITIVE_GRANT_FIELDS = {
   validation: "validationSensitiveGrantFingerprint"
 };
 const MAX_CORRECTION_SEQUENCE = 1_000_000;
+const TOKEN_FIELDS = {
+  inputTokens: "input_tokens",
+  outputTokens: "output_tokens",
+  cachedInputTokens: "cached_input_tokens",
+  reasoningTokens: "reasoning_tokens"
+};
+const METRIC_FIELDS = ["eventCount", "durationMs", ...Object.keys(TOKEN_FIELDS)];
+
+function isCount(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+// Keep the CLI's spelling on the worker return, but never forward arbitrary event data.
+export function boundedCodexUsage(usage) {
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return null;
+  const counts = {};
+  for (const key of [...Object.keys(TOKEN_FIELDS), ...Object.values(TOKEN_FIELDS)]) {
+    if (Object.hasOwn(usage, key) && isCount(usage[key])) counts[key] = usage[key];
+  }
+  return counts;
+}
+
+export function codexExecutionMetrics({ eventCount, usage }, durationMs) {
+  const counts = boundedCodexUsage(usage);
+  const metrics = {
+    eventCount: isCount(eventCount) ? eventCount : null,
+    durationMs: isCount(durationMs) ? durationMs : null
+  };
+  for (const [name, alias] of Object.entries(TOKEN_FIELDS)) {
+    metrics[name] = counts?.[alias] ?? counts?.[name] ?? null;
+  }
+  return metrics;
+}
+
+function validExecutionMetrics(value) {
+  if (value === null) return true;
+  return typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).length === METRIC_FIELDS.length &&
+    METRIC_FIELDS.every((key) => Object.hasOwn(value, key) && (value[key] === null || isCount(value[key])));
+}
 
 function nonemptyString(value) {
   return typeof value === "string" && value.trim().length > 0 && !value.includes("\0");
@@ -65,6 +106,7 @@ export function validateTaskState(state) {
     requiredStrings.some((key) => !nonemptyString(state[key])) ||
     optionalStrings.some((key) => state[key] !== null && !nonemptyString(state[key])) ||
     !validRelaypactInput(state.relaypactInput ?? null) ||
+    !validExecutionMetrics(state.executionMetrics ?? null) ||
     [state.workerSensitiveGrantFingerprint, state.validationSensitiveGrantFingerprint]
       .some((value) => value !== null && !/^hmac-sha256:[a-f0-9]{64}$/u.test(value)) ||
     !Number.isSafeInteger(state.correctionSequence) ||
@@ -132,6 +174,7 @@ export async function createTaskState({ capsule, profile, hostInstanceId }) {
     workerSensitiveGrantFingerprint: null,
     validationSensitiveGrantFingerprint: null,
     relaypactInput: null,
+    executionMetrics: null,
     correctionSequence: 0,
     stateRevision: 0,
     integrity: "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000000"
@@ -199,7 +242,7 @@ export async function transitionTaskStateMatching(statePath, next, expected, upd
   });
 }
 
-export async function recordWorkerResult(statePath, { threadId, result, relaypactInput = null }) {
+export async function recordWorkerResult(statePath, { threadId, result, relaypactInput = null, executionMetrics = null }) {
   return taskStateStore(statePath).withLock(async ({ read }) => {
     const state = await read();
     if (typeof threadId !== "string" || threadId.trim().length === 0 || threadId === state.hostInstanceId) {
@@ -214,6 +257,7 @@ export async function recordWorkerResult(statePath, { threadId, result, relaypac
     return transitionUnlocked(statePath, state, "awaiting_review", {
       executorThreadId: threadId,
       resultIdentity: resultIdentity(result),
+      executionMetrics,
       relaypactInput
     });
   });
@@ -230,6 +274,8 @@ export async function authorizeCorrection(statePath, identity) {
       throw new DelegationError("correction_sequence_exhausted", "Correction sequence limit has been reached.");
     }
     return transitionUnlocked(statePath, state, "correction_requested", {
+      relaypactInput: null,
+      executionMetrics: null,
       correctionSequence: state.correctionSequence + 1
     });
   });

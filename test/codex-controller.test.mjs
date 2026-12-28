@@ -34,7 +34,7 @@ const compatibilityProcess = async (_command, args) => {
   return { exitCode: 0, stdout: "--json --output-schema --profile --sandbox", stderr: "" };
 };
 
-function workerProcess(threadId = "delegated-thread-1") {
+function workerProcess(threadId = "delegated-thread-1", usage = {}) {
   return async () => ({
     exitCode: 0,
     signal: null,
@@ -42,7 +42,7 @@ function workerProcess(threadId = "delegated-thread-1") {
     stderr: "",
     stdout: [
       JSON.stringify({ type: "thread.started", thread_id: threadId }),
-      JSON.stringify({ type: "turn.completed", usage: {} })
+      JSON.stringify({ type: "turn.completed", usage })
     ].join("\n")
   });
 }
@@ -256,11 +256,13 @@ test("controller executes and resumes correction in the same delegated session",
   const prepared = await preparedFixture();
   const first = await executeCodexDelegation(prepared, {
     codexHome: path.join(prepared.capsule.taskRoot, "codex-home"),
-    runProcess: workerProcess(),
+    runProcess: workerProcess("delegated-thread-1", { inputTokens: 9, cachedInputTokens: 2 }),
     readResultFile: async () => JSON.stringify(result("First result"))
   });
   assert.equal(first.state.lifecycleState, "awaiting_review");
   assert.equal(first.state.executorThreadId, "delegated-thread-1");
+  assert.equal(first.state.executionMetrics.inputTokens, 9);
+  assert.equal(first.state.executionMetrics.cachedInputTokens, 2);
   assert.equal(first.state.relaypactInput.relaypactDeclaredInputBytes, first.relaypactInput.relaypactDeclaredInputBytes);
 
   const reloaded = await loadCodexDelegation(prepared.capsule.taskRoot, profileRegistry);
@@ -273,12 +275,15 @@ test("controller executes and resumes correction in the same delegated session",
   }, {
     compatibilityProcess,
     codexHome: path.join(prepared.capsule.taskRoot, "codex-home"),
-    runProcess: workerProcess(),
+    runProcess: workerProcess("delegated-thread-1", { input_tokens: 0, reasoning_tokens: 3 }),
     readResultFile: async () => JSON.stringify(result("Corrected result"))
   });
   assert.equal(corrected.state.lifecycleState, "awaiting_review");
   assert.equal(corrected.state.executorThreadId, "delegated-thread-1");
   assert.equal(corrected.state.correctionSequence, 1);
+  assert.equal(corrected.state.executionMetrics.inputTokens, 0);
+  assert.equal(corrected.state.executionMetrics.cachedInputTokens, null);
+  assert.equal(corrected.state.executionMetrics.reasoningTokens, 3);
   assert.equal(corrected.state.relaypactInput.relaypactDeclaredInputBytes, corrected.relaypactInput.relaypactDeclaredInputBytes);
 });
 
@@ -315,6 +320,7 @@ test("correction refuses a changed worker sensitive-value set before invoking Co
   assert.equal(workerCalls, 1);
   assert.equal(corrected.workerResult.status, "failed");
   assert.equal(corrected.workerResult.blocking.code, "sensitive_grant_changed");
+  assert.equal(corrected.state.executionMetrics.eventCount, null);
 });
 
 test("worker auth drift is rejected before any Codex narrative is parsed", async () => {

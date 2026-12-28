@@ -1,5 +1,6 @@
 import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_FILESYSTEM_EVIDENCE_MAX_BYTES, filesystemEvidenceMaxBytes, validateTaskEnvelope } from "../../contracts/src/envelope.mjs";
 import { assertGitIndexSnapshot, collectGitState, enforceDirtyTreePolicy, resolveRepository } from "../../core/src/git.mjs";
@@ -13,6 +14,7 @@ import { loadReadinessEvidence, persistReadinessEvidence, runCapsuleReadiness } 
 import {
   assertCorrectionIdentity,
   authorizeCorrection,
+  codexExecutionMetrics,
   createTaskState,
   readTaskState,
   recordWorkerResult,
@@ -87,15 +89,26 @@ export async function prepareCodexDelegation(input, options = {}) {
   };
 }
 
-export async function executeCodexDelegation(prepared, options = {}) {
-  await transitionTaskState(prepared.statePath, "running");
+async function runAttempt(prepared, options) {
+  const started = performance.now();
   const execution = await runCodexWorker(prepared, options);
-  try {
-    const state = await recordWorkerResult(prepared.statePath, {
+  const durationMs = Math.round(performance.now() - started);
+  return {
+    execution,
+    evidence: {
       threadId: execution.threadId,
       result: execution.workerResult,
-      relaypactInput: execution.relaypactInput ?? null
-    });
+      relaypactInput: execution.relaypactInput ?? null,
+      executionMetrics: codexExecutionMetrics(execution, durationMs)
+    }
+  };
+}
+
+export async function executeCodexDelegation(prepared, options = {}) {
+  await transitionTaskState(prepared.statePath, "running");
+  const { execution, evidence } = await runAttempt(prepared, options);
+  try {
+    const state = await recordWorkerResult(prepared.statePath, evidence);
     return { ...execution, state };
   } catch (error) {
     const current = await readTaskState(prepared.statePath);
@@ -125,7 +138,7 @@ export async function correctCodexDelegation(prepared, correction, options = {})
   await checkRouterHealth(prepared.profile, { fetch: options.fetch });
   const authorized = await authorizeCorrection(prepared.statePath, correctionIdentity);
   await transitionTaskState(prepared.statePath, "running");
-  const execution = await runCodexWorker({
+  const { execution, evidence } = await runAttempt({
     ...prepared,
     correction: {
       threadId: authorized.executorThreadId,
@@ -133,11 +146,7 @@ export async function correctCodexDelegation(prepared, correction, options = {})
       prompt: correction.prompt
     }
   }, options);
-  const state = await recordWorkerResult(prepared.statePath, {
-    threadId: execution.threadId,
-    result: execution.workerResult,
-    relaypactInput: execution.relaypactInput ?? null
-  });
+  const state = await recordWorkerResult(prepared.statePath, evidence);
   return { ...execution, state };
 }
 

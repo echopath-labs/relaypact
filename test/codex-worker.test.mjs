@@ -8,7 +8,8 @@ import {
   authorizeCorrection,
   createTaskState,
   recordWorkerResult,
-  transitionTaskState
+  transitionTaskState,
+  validateTaskState
 } from "../packages/executor-codex/src/state.mjs";
 import { resolveWorkerProfile } from "../packages/executor-codex/src/profile.mjs";
 import { sensitiveUrlValues } from "../packages/core/src/redact.mjs";
@@ -577,6 +578,21 @@ test("worker does not start when the exact RelayPact prompt exceeds its byte bou
   assert.doesNotMatch(JSON.stringify(result), /x{100}/u);
 });
 
+test("event parsing retains only safe numeric counts under supported usage names", () => {
+  const usage = {
+    inputTokens: 0, output_tokens: 7, reasoningTokens: "5", cached_input_tokens: 1.1,
+    total_tokens: 888, prompt: "private", nested: { secret: "private" }
+  };
+  const result = parseCodexEventStream(JSON.stringify({ type: "turn.completed", usage }));
+  assert.deepEqual(result.usage, { inputTokens: 0, output_tokens: 7 });
+  assert.equal(result.eventCount, 1);
+  assert.equal(parseCodexEventStream("").eventCount, 0);
+  const previous = JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10 } });
+  const failed = JSON.stringify({ type: "turn.failed", usage: { output_tokens: 0, private: "omit" } });
+  assert.deepEqual(parseCodexEventStream(previous + "\n" + failed).usage, { output_tokens: 0 });
+  assert.equal(parseCodexEventStream(previous + '\n{"type":"turn.failed"}').usage, null);
+});
+
 test("event parsing rejects non-JSON output and worker failures remain structured", async () => {
   assert.throws(() => parseCodexEventStream("not-json\n"), (error) => error.code === "malformed_codex_event");
   const { capsule, envelope } = await fixture();
@@ -654,6 +670,18 @@ test("router health fails closed and does not select a fallback", async () => {
     (error) => error.code === "router_unavailable" && /local-worker/.test(error.message)
   );
   assert.deepEqual(await checkRouterHealth(profile), { checked: false, healthy: true });
+});
+
+test("lifecycle state accepts legacy absence and rejects malformed attempt metrics", async () => {
+  const { capsule } = await fixture();
+  const { state } = await createTaskState({ capsule, profile, hostInstanceId: "desktop-host-1" });
+  const { executionMetrics: ignored, ...legacy } = state;
+  assert.equal(validateTaskState(legacy), legacy);
+  const fields = { eventCount: 0, durationMs: 0, inputTokens: null, outputTokens: 0, cachedInputTokens: null, reasoningTokens: 0 };
+  assert.doesNotThrow(() => validateTaskState({ ...state, executionMetrics: fields }));
+  for (const invalid of [{ raw: "private" }, { eventCount: -1 }, { inputTokens: "1" }, { outputTokens: 0.5 }, { durationMs: 2 ** 53 }]) {
+    assert.throws(() => validateTaskState({ ...state, executionMetrics: { ...fields, ...invalid } }), { code: "task_state_unavailable" });
+  }
 });
 
 test("task lifecycle persists identity and authorizes only matching correction", async () => {

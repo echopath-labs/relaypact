@@ -28,7 +28,7 @@ if (args[0] === "--version") {
     blocking: null
   })}\n`, "utf8");
   process.stdout.write(`${JSON.stringify({ type: "thread.started", thread_id: "fake-codex-thread-1" })}\n`);
-  process.stdout.write(`${JSON.stringify({ type: "turn.completed", usage: {} })}\n`);
+  process.stdout.write(`${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 9, output_tokens: 0 } })}\n`);
 } else {
   process.stderr.write("Unsupported fake Codex invocation.\n");
   process.exitCode = 2;

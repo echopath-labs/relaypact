@@ -299,6 +299,15 @@ RelayPact-declared byte metrics cover only the exact worker prompt and generated
 result schema supplied by RelayPact. They do not measure hidden Codex/provider
 harness input and are not token, quota, cost, or overhead estimates.
 
+For Codex, the signed result also records the current attempt's event count,
+elapsed worker time and reported input, output, cached input and reasoning
+token counts. `durationMs` includes worker setup, execution and result reading.
+It excludes host review and archival. `requestCount` counts the delegation
+attempt, so it cannot tell you how many network requests a provider made.
+Correction replaces the previous attempt's measurements. A measured zero
+stays zero. Missing or invalid values, including fields absent from older
+signed tasks, appear as `unavailable`.
+
 ## Request a same-session correction
 
 Prepare a private text file containing only the correction and run:
