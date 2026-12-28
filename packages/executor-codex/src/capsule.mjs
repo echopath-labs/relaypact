@@ -814,7 +814,7 @@ function quarantinePath(capsule, cleanupId) {
   return `${capsule.taskRoot}.cleanup-${cleanupId}`;
 }
 
-export async function cleanupCapsule(capsule, repository, cleanupId = randomUUID()) {
+export async function cleanupCapsule(capsule, repository, cleanupId = randomUUID(), verifyEvidence) {
   const rootInfo = await lstat(capsule.taskRoot).catch(() => null);
   if (
     !rootInfo?.isDirectory() || rootInfo.isSymbolicLink() ||
@@ -851,7 +851,7 @@ export async function cleanupCapsule(capsule, repository, cleanupId = randomUUID
     throw new DelegationError("cleanup_refused", "Task root changed before cleanup quarantine.");
   }
   await rename(capsule.taskRoot, quarantineRoot);
-  await removeQuarantinedCapsule(capsule, cleanupId);
+  await removeQuarantinedCapsule(capsule, cleanupId, verifyEvidence);
 }
 
 async function existsForCleanup(file) {
@@ -859,13 +859,21 @@ async function existsForCleanup(file) {
   catch (error) { if (error.code !== "ENOENT") throw error; }
 }
 
-export async function removeQuarantinedCapsule(capsule, cleanupId) {
-  const quarantineRoot = quarantinePath(capsule, cleanupId);
+async function checkQuarantine(capsule, quarantineRoot) {
   const rootInfo = capsule.taskRootIdentity;
   const quarantined = await lstat(quarantineRoot);
   if (!quarantined.isDirectory() || quarantined.dev !== rootInfo.dev || quarantined.ino !== rootInfo.ino ||
       await realpath(quarantineRoot) !== quarantineRoot || await existsForCleanup(capsule.taskRoot)) {
     throw new DelegationError("cleanup_refused", "Task root identity changed during cleanup quarantine.");
+  }
+}
+
+export async function removeQuarantinedCapsule(capsule, cleanupId, verifyEvidence) {
+  const quarantineRoot = quarantinePath(capsule, cleanupId);
+  await checkQuarantine(capsule, quarantineRoot);
+  if (verifyEvidence) {
+    await verifyEvidence(quarantineRoot);
+    await checkQuarantine(capsule, quarantineRoot);
   }
   await rm(quarantineRoot, { recursive: true, force: true });
 }

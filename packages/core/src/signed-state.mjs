@@ -124,6 +124,11 @@ export function createSignedStateStore(statePath, validateState, options = {}) {
     } catch {
       throw new DelegationError("task_state_unavailable", "Task lifecycle state is missing or malformed.");
     }
+    return verify(state);
+  }
+
+  // A relocated snapshot must still be checked against the original task's key.
+  async function verify(state) {
     validateState(state);
     const key = await loadIntegrityKey(statePath);
     const expected = Buffer.from(stateMac(state, key));
@@ -202,6 +207,7 @@ export function createSignedStateStore(statePath, validateState, options = {}) {
     create: (state) => persist(state, { exclusive: true }),
     key: () => loadIntegrityKey(statePath),
     read: readUnlocked,
+    verify,
     persist,
     withLock,
     recoveryPath: `${integrityKeyPath(statePath)}.cleanup.json`,

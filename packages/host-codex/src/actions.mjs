@@ -338,6 +338,49 @@ async function readReceipt(store, statePath) {
   return receipt;
 }
 
+async function verifyQuarantinedEvidence(root, store, { binding, pending }, resuming) {
+  // Two-step callers can archive directly without creating a task-local copy.
+  if (!binding.finalId) return;
+  let local = pending.privateStage;
+  const stateFile = path.join(root, "state.json");
+  const stateInfo = await inspect(stateFile);
+  if (stateInfo) {
+    privateFileId(stateInfo);
+    const state = JSON.parse(await readFile(stateFile, "utf8"));
+    await store.verify(state).catch(() => refuse());
+    if (state.integrity !== pending.integrity || !state.terminalArchive?.staged) refuse();
+    local = state.terminalArchive.staged;
+    await checkUnchangedFile(stateFile, stateInfo);
+  } else if (!resuming) refuse();
+
+  // Older receipts retain the staging name and content digests. External file
+  // identities belong to a separate copy and must never be used for this one.
+  if (local && local.id !== binding.finalId) refuse();
+  const { archivePath, packetPath, patchPath } = archivePaths({ root, id: binding.finalId }, true);
+  const dir = await inspect(archivePath);
+  if (!dir && resuming) return;
+  if (!dir?.isDirectory() || (dir.mode & 0o077) || await realpath(archivePath) !== archivePath ||
+      (local && directoryId(dir) !== local.directoryId)) refuse();
+  const expected = local ?? binding;
+  const checked = [];
+  for (const [file, size, hash, id] of [
+    [packetPath, expected.packetBytes, expected.packetHash, local?.packetId],
+    [patchPath, expected.patchBytes, expected.patchHash, local?.patchId]
+  ]) {
+    const info = await inspect(file);
+    if (info) await verifiedText(file, size, hash, id);
+    else if (!resuming) refuse();
+    checked.push([file, info]);
+  }
+  // Reading the second file may have outlived the first file or its absence.
+  for (const [file, info] of checked) {
+    if (info) await checkUnchangedFile(file, info);
+    else if (await inspect(file)) refuse();
+  }
+  const current = await inspect(archivePath);
+  if (directoryId(current) !== directoryId(dir) || (current.mode & 0o077)) refuse();
+}
+
 // The receipt lives beside the integrity key so partial task deletion cannot destroy the retry instructions.
 async function completeCleanup(store, statePath, receipt, request, destination) {
   const { binding, pending } = receipt;
@@ -378,8 +421,9 @@ async function completeCleanup(store, statePath, receipt, request, destination) 
       if (privateStage) await verifyArchive(privateStage, true);
     } else if (staged) refuse();
     try {
-      if (original) await cleanupCapsule(capsule, { gitRoot }, binding.id);
-      else if (moved) await removeQuarantinedCapsule(capsule, binding.id);
+      const verifyEvidence = root => verifyQuarantinedEvidence(root, store, receipt, Boolean(moved));
+      if (original) await cleanupCapsule(capsule, { gitRoot }, binding.id, verifyEvidence);
+      else if (moved) await removeQuarantinedCapsule(capsule, binding.id, verifyEvidence);
       await storeReceipt(store, statePath, { ...receipt, pending: null });
     } catch (error) {
       if (error instanceof DelegationError && error.code !== "git_error") throw error;
@@ -434,6 +478,7 @@ export async function finishCodexDecision(prepared, request, decidedReview) {
       binding, profileName: state.profileName, profileFingerprint: state.profileFingerprint,
       pending: {
         integrity: state.integrity, gitRoot: repository.gitRoot, fingerprint: state.terminalCapsuleFingerprint ?? null,
+        privateStage: state.terminalArchive?.staged ?? null,
         capsule: {
           taskId: state.taskId, taskRoot: capsule.taskRoot, taskRootIdentity: capsule.taskRootIdentity,
           mode: capsule.mode, capsuleRoot: capsule.capsuleRoot, gitControl: { gitDir: capsule.gitControl.gitDir },
