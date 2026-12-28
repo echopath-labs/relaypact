@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createGitRepository, makeEnvelope } from "./helpers.mjs";
 import { runDoctor } from "../packages/cli/src/doctor.mjs";
+import { taskStateStore } from "../packages/executor-codex/src/state.mjs";
 
 const execFileAsync = promisify(execFile);
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -252,6 +253,354 @@ for (const [action, expected] of [["accept", "accepted"], ["reject", "rejected"]
     await fixture.verify(await fixture.decide({ action }), expected);
   });
 }
+
+function decisionFailure(code, ...messages) {
+  return error => {
+    assert.equal(error.code, 1);
+    assert.equal(error.stdout, "");
+    const result = JSON.parse(error.stderr);
+    assert.equal(result.status, "failed");
+    assert.equal(result.error.code, code);
+    for (const expected of messages) assert.match(result.error.message, expected);
+    assert.doesNotMatch(error.stderr, /PRIVATE-DIAGNOSTIC|relaypact-cli-codex-|\.relaypact-integrity/u);
+    return true;
+  };
+}
+
+function injectPatchWrite(root, body) {
+  return `
+    const open = fs.open;
+    fs.open = async (file, ...args) => {
+      const handle = await open(file, ...args);
+      if (path.basename(String(file)) === "candidate.patch" && String(file).startsWith(${JSON.stringify(root + path.sep)})) {
+        const write = handle.writeFile.bind(handle);
+        handle.writeFile = async content => { ${body} };
+      }
+      return handle;
+    };
+  `;
+}
+
+test("Codex CLI rechecks archive directory identity before signing a decision", async t => {
+  const { decide, verify, taskRoot, statePath, archiveRoot } = await pendingCodex(t);
+  const original = await readFile(statePath);
+  const preload = injectPatchWrite(taskRoot, `
+    await write(content);
+    const root = ${JSON.stringify(archiveRoot)};
+    await fs.rename(root, root + "-old");
+    await fs.mkdir(root, { mode: 0o700 });
+  `);
+  await assert.rejects(decide({ preload }), decisionFailure("invalid_archive_root", /No decision was recorded/u));
+  assert.deepEqual(await readFile(statePath), original);
+  assert.deepEqual(await readdir(archiveRoot), []);
+  await verify(await decide(), "accepted");
+});
+
+test("Codex CLI preserves capsule edits made during final archive rename", async t => {
+  const { decide, verify, taskRoot } = await pendingCodex(t);
+  const file = path.join(taskRoot, "capsule", "allowed.txt");
+  const before = await readFile(file);
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = async (from, to) => {
+      await rename(from, to);
+      if (path.basename(String(to)).startsWith("review-")) await fs.writeFile(${JSON.stringify(file)}, "late work");
+    };
+  `;
+  await assert.rejects(decide({ preload }), decisionFailure("cleanup_refused"));
+  assert.equal(await readFile(file, "utf8"), "late work");
+  await writeFile(file, before);
+  await verify(await decide(), "accepted");
+});
+
+test("Codex CLI checks the signed revision when a state write fails before or after rename", async t => {
+  const { decide, verify, statePath, archiveRoot } = await pendingCodex(t);
+  const original = await readFile(statePath);
+  const fault = mode => `
+    const rename = fs.rename;
+    fs.rename = async (from, to) => {
+      if (to !== ${JSON.stringify(statePath)}) return rename(from, to);
+      if ("${mode}" === "after") await rename(from, to);
+      if ("${mode}" === "unknown") {
+        const read = fs.readFile;
+        fs.readFile = async (file, ...args) => {
+          if (file === to) throw new Error("PRIVATE-DIAGNOSTIC");
+          return read(file, ...args);
+        };
+        syncBuiltinESMExports();
+      }
+      throw Object.assign(new Error("PRIVATE-DIAGNOSTIC " + to), { code: "EACCES" });
+    };
+  `;
+  await assert.rejects(decide({ preload: fault("before") }),
+    decisionFailure("decision_not_recorded", /review remains pending/u, /write access/u));
+  await assert.rejects(decide({ preload: fault("unknown") }),
+    decisionFailure("decision_status_unknown", /Preserve/u));
+  assert.deepEqual(await readFile(statePath), original);
+  await assert.rejects(decide({ preload: fault("after") }),
+    decisionFailure("archive_pending", /decision is recorded/u, /identical decide-codex/u));
+  assert.equal(JSON.parse(await readFile(statePath, "utf8")).lifecycleState, "accepted");
+  assert.deepEqual(await readdir(archiveRoot), []);
+  await verify(await decide(), "accepted");
+});
+
+test("Codex CLI reports verified archival separately from interrupted cleanup", async t => {
+  const { decide, verify, taskRoot, archiveRoot, statePath, profilesPath } = await pendingCodex(t);
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = (from, to) => {
+      if (from === ${JSON.stringify(taskRoot)}) throw Object.assign(new Error("PRIVATE-DIAGNOSTIC " + from), { code: "EBUSY" });
+      return rename(from, to);
+    };
+  `;
+  await assert.rejects(decide({ action: "reject", preload }),
+    decisionFailure("cleanup_pending", /archive was verified/u, /identical decide-codex/u));
+  const [name] = await readdir(archiveRoot);
+  assert.match(name, /^review-/u);
+  const receipt = taskStateStore(statePath).recoveryPath;
+  const bytes = await readFile(receipt);
+  await rename(archiveRoot, archiveRoot + "-offline");
+  await assert.rejects(decide({ action: "reject" }),
+    decisionFailure("invalid_archive_root", /original directory/u, /identical decide-codex/u, /Do not rerun/u));
+  await rename(archiveRoot + "-offline", archiveRoot);
+  await writeFile(receipt, "PRIVATE-DIAGNOSTIC");
+  await assert.rejects(decide({ action: "reject" }), decisionFailure("cleanup_refused", /manual review/u));
+  await access(taskRoot);
+  await writeFile(receipt, bytes);
+  const original = await readFile(profilesPath, "utf8");
+  await writeFile(profilesPath, JSON.stringify({ ...JSON.parse(original), ["PRIVATE-DIAGNOSTIC" + "x".repeat(5000)]: true }));
+  await assert.rejects(decide({ action: "reject" }), decisionFailure("invalid_worker_profiles", /configuration/u));
+  await writeFile(profilesPath, original);
+  await assert.rejects(decide({ action: "reject", preload }), decisionFailure("cleanup_pending"));
+  await verify(await decide({ action: "reject" }), "rejected");
+  assert.deepEqual(await readdir(archiveRoot), [name]);
+});
+
+test("Codex CLI preserves a changed private packet without committing a decision", async t => {
+  const { decide, taskRoot, archiveRoot, statePath } = await pendingCodex(t);
+  const before = await readFile(statePath);
+  const preload = injectPatchWrite(taskRoot, `
+    await write(content);
+    await fs.writeFile(path.join(path.dirname(file), "host-review-packet.json"), "private conflict");
+  `);
+  await assert.rejects(decide({ preload }), decisionFailure("cleanup_refused"));
+  assert.deepEqual(await readFile(statePath), before);
+  assert.deepEqual(await readdir(archiveRoot), []);
+  const [dir] = (await readdir(taskRoot)).filter(name => name.startsWith(".review-"));
+  assert.equal(await readFile(path.join(taskRoot, dir, "host-review-packet.json"), "utf8"), "private conflict");
+  await access(path.join(taskRoot, dir, "candidate.patch"));
+});
+
+for (const fault of ["verification", "receipt", "replacement"]) {
+  test(`Codex CLI preserves conflicting staging evidence during ${fault}`, async t => {
+    const { decide, archiveRoot, taskRoot, statePath } = await pendingCodex(t);
+    const preload = `
+      const root = ${JSON.stringify(archiveRoot)};
+      const fault = ${JSON.stringify(fault)};
+      const read = fs.readFile;
+      const rename = fs.rename;
+      fs.readFile = async (file, ...args) => {
+        if (fault === "verification" && String(file).startsWith(root + path.sep) &&
+            path.basename(String(file)) === "host-review-packet.json") {
+          await fs.writeFile(file, "conflicting packet");
+        }
+        return read(file, ...args);
+      };
+      fs.rename = async (from, to) => {
+        if (fault !== "verification" && String(to).endsWith(".cleanup.json")) {
+          const [name] = await fs.readdir(root);
+          const patch = path.join(root, name, "candidate.patch");
+          if (fault === "replacement") {
+            await rename(patch, patch + ".old");
+            await fs.copyFile(patch + ".old", patch);
+          } else {
+            await fs.writeFile(patch, "conflicting patch");
+          }
+          throw Object.assign(new Error("PRIVATE-DIAGNOSTIC"), { code: "ENOSPC" });
+        }
+        return rename(from, to);
+      };
+    `;
+    await assert.rejects(decide({ preload }), decisionFailure("cleanup_refused"));
+    assert.equal(JSON.parse(await readFile(statePath, "utf8")).lifecycleState, "accepted");
+    await access(path.join(taskRoot, "capsule", "allowed.txt"));
+    const names = await readdir(archiveRoot);
+    assert.equal(names.length, 1);
+    assert.match(names[0], /^\.review-/u);
+    const dir = path.join(archiveRoot, names[0]);
+    const packet = await readFile(path.join(dir, "host-review-packet.json"), "utf8");
+    const patch = await readFile(path.join(dir, "candidate.patch"), "utf8");
+    if (fault === "verification") assert.equal(packet, "conflicting packet");
+    else assert.equal(JSON.parse(packet).lifecycleState, "accepted");
+    if (fault === "receipt") assert.equal(patch, "conflicting patch");
+    else assert.match(patch, /allowed\.txt/u);
+    if (fault === "replacement") assert.equal(await readFile(path.join(dir, "candidate.patch.old"), "utf8"), patch);
+  });
+}
+
+test("Codex CLI retains both files if an interrupted write contains unrelated bytes", async t => {
+  const { decide, archiveRoot } = await pendingCodex(t);
+  const preload = injectPatchWrite(archiveRoot, `
+    await write("unrelated");
+    throw Object.assign(new Error("PRIVATE-DIAGNOSTIC"), { code: "ENOSPC" });
+  `);
+  await assert.rejects(decide({ preload }), decisionFailure("cleanup_refused"));
+  const [name] = await readdir(archiveRoot);
+  assert.match(name, /^\.review-/u);
+  await access(path.join(archiveRoot, name, "host-review-packet.json"));
+  assert.equal(await readFile(path.join(archiveRoot, name, "candidate.patch"), "utf8"), "unrelated");
+});
+
+test("Codex CLI can retry after a partial archive patch write fails", async t => {
+  const { decide, verify, privateRoot, archiveRoot, statePath } = await pendingCodex(t);
+  const marker = path.join(privateRoot, "write-failed");
+  const preload = injectPatchWrite(archiveRoot, `
+    await write(Buffer.from(content).subarray(0, 8));
+    await fs.writeFile(${JSON.stringify(marker)}, "injected");
+    throw Object.assign(new Error("PRIVATE-DIAGNOSTIC " + file), { code: "ENOSPC" });
+  `);
+  await assert.rejects(decide({ preload }),
+    decisionFailure("archive_pending", /decision is recorded/u, /Free disk space/u, /Do not rerun the worker/u));
+  await access(marker);
+  assert.equal(JSON.parse(await readFile(statePath, "utf8")).lifecycleState, "accepted");
+  assert.deepEqual(await readdir(archiveRoot), []);
+  await assert.rejects(decide({ action: "reject" }), decisionFailure("cleanup_refused", /conflicts/u));
+  await assert.rejects(decide({ preload: `
+    const rename = fs.rename;
+    fs.rename = (from, to) => {
+      if (to.endsWith(".cleanup.json")) throw Object.assign(new Error("receipt write failed"), { code: "ENOSPC" });
+      return rename(from, to);
+    };
+  ` }), decisionFailure("archive_pending", /Free disk space/u));
+  assert.deepEqual(await readdir(archiveRoot), []);
+  await verify(await decide(), "accepted");
+});
+
+test("Codex CLI preserves edits between rebuilding a patch and committing the decision", async t => {
+  const { decide, taskRoot, statePath, archiveRoot } = await pendingCodex(t);
+  const file = path.join(taskRoot, "capsule", "allowed.txt");
+  const preload = `
+    const open = fs.open;
+    let locks = 0;
+    fs.open = async (file, ...args) => {
+      const handle = await open(file, ...args);
+      // The first lock checks validation grants. The second guards the terminal revision.
+      if (String(file).endsWith(".lock") && args[0] === "wx" && ++locks === 2) {
+        await fs.writeFile(${JSON.stringify(file)}, "concurrent edit");
+      }
+      return handle;
+    };
+  `;
+  await assert.rejects(decide({ preload }), error => JSON.parse(error.stderr).error.code === "stale_review");
+  assert.equal(await readFile(file, "utf8"), "concurrent edit");
+  assert.equal(JSON.parse(await readFile(statePath, "utf8")).lifecycleState, "awaiting_review");
+  assert.deepEqual(await readdir(archiveRoot), []);
+});
+
+test("Codex CLI leaves no public decision if interrupted before the signed transition", async t => {
+  const { decide, verify, archiveRoot, statePath } = await pendingCodex(t);
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = (from, to) => {
+      if (to === ${JSON.stringify(statePath)}) process.exit(89);
+      return rename(from, to);
+    };
+  `;
+  await assert.rejects(decide({ preload }), { code: 89 });
+  assert.equal(JSON.parse(await readFile(statePath, "utf8")).lifecycleState, "awaiting_review");
+  assert.deepEqual(await readdir(archiveRoot), []);
+  await verify(await decide({ action: "reject" }), "rejected");
+});
+
+test("Codex CLI publishes the original staged evidence after a crash at the decision boundary", async t => {
+  const { decide, verify, archiveRoot, statePath } = await pendingCodex(t);
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = (from, to) => {
+      if (path.basename(String(to)).startsWith("review-")) process.exit(87);
+      return rename(from, to);
+    };
+  `;
+  await assert.rejects(decide({ action: "reject", preload }), { code: 87 });
+  const original = await readFile(statePath, "utf8");
+  assert.equal(JSON.parse(original).lifecycleState, "rejected");
+  const candidate = path.join(path.dirname(statePath), "capsule", "allowed.txt");
+  const originalCandidate = await readFile(candidate);
+  await writeFile(candidate, "new work");
+  await assert.rejects(decide({ action: "reject" }));
+  assert.equal(await readFile(candidate, "utf8"), "new work");
+  await writeFile(candidate, originalCandidate);
+  const [name] = await readdir(archiveRoot);
+  const patch = path.join(archiveRoot, name, "candidate.patch");
+  const bytes = await readFile(patch);
+  await assert.rejects(decide());
+  await assert.rejects(decide({ action: "reject", actor: "another" }));
+  await writeFile(patch, "modified");
+  await assert.rejects(decide({ action: "reject" }));
+  assert.equal(await readFile(statePath, "utf8"), original);
+  await writeFile(patch, bytes);
+  const decision = await decide({ action: "reject" });
+  await verify(decision, "rejected");
+  assert.deepEqual(await decide({ action: "reject" }), decision);
+});
+
+test("Codex CLI rechecks private evidence before publishing an archive from a receipt", async t => {
+  const { decide, verify, taskRoot, archiveRoot, statePath } = await pendingCodex(t);
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = async (from, to) => {
+      await rename(from, to);
+      if (to.endsWith(".cleanup.json")) process.exit(87);
+    };
+  `;
+  await assert.rejects(decide({ action: "reject", preload }), { code: 87 });
+  const state = await readFile(statePath, "utf8");
+  const dir = path.join(taskRoot, ".review-" + JSON.parse(state).terminalArchive.staged.id);
+  const [name] = await readdir(archiveRoot);
+  assert.match(name, /^\.review-/u);
+  for (const file of ["candidate.patch", "host-review-packet.json"]) {
+    const local = path.join(dir, file);
+    const original = await readFile(local);
+    const changed = Buffer.from(original);
+    changed[0] ^= 1;
+    await writeFile(local, changed);
+    await assert.rejects(decide({ action: "reject" }), decisionFailure("cleanup_refused"));
+    assert.deepEqual(await readFile(local), changed);
+    assert.deepEqual(await readdir(archiveRoot), [name]);
+    assert.deepEqual(await readFile(path.join(archiveRoot, name, file)), original);
+    assert.equal(await readFile(statePath, "utf8"), state);
+    await writeFile(local, original);
+  }
+  await verify(await decide({ action: "reject" }), "rejected");
+});
+
+test("Codex CLI keeps private evidence changed during archive rename and on cleanup retry", async t => {
+  const { decide, verify, taskRoot, archiveRoot, statePath } = await pendingCodex(t, {
+    exposureMode: "trusted-worktree", trustedWorktreeAcknowledged: true
+  });
+  const preload = `
+    const rename = fs.rename;
+    fs.rename = async (from, to) => {
+      await rename(from, to);
+      if (path.basename(to).startsWith("review-")) {
+        const state = JSON.parse(await fs.readFile(${JSON.stringify(statePath)}, "utf8"));
+        const dir = path.join(${JSON.stringify(taskRoot)}, ".review-" + state.terminalArchive.staged.id);
+        await fs.writeFile(path.join(dir, "candidate.patch"), "private conflict");
+      }
+    };
+  `;
+  await assert.rejects(decide({ action: "abandon", preload }), decisionFailure("cleanup_refused"));
+  const state = JSON.parse(await readFile(statePath, "utf8"));
+  const local = path.join(taskRoot, ".review-" + state.terminalArchive.staged.id, "candidate.patch");
+  const [name] = await readdir(archiveRoot);
+  assert.match(name, /^review-/u);
+  await assert.rejects(decide({ action: "abandon" }), decisionFailure("cleanup_refused"));
+  assert.equal(await readFile(local, "utf8"), "private conflict");
+  await access(path.join(taskRoot, "worktree", "allowed.txt"));
+  await writeFile(local, await readFile(path.join(archiveRoot, name, "candidate.patch")));
+  await verify(await decide({ action: "abandon" }), "abandoned");
+  assert.deepEqual(await readdir(archiveRoot), [name]);
+});
 
 test("all execution commands map blocked to 2 and unknown outcomes fail closed", async () => {
   const { exitCodeForResult } = await import("../packages/cli/src/main.mjs");
