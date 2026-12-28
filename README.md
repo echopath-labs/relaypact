@@ -36,12 +36,9 @@ Shell execution and same-session continuation are not admitted. See the
 
 ## Release status
 
-The v0.3.8 target is an ordinary GitHub Release for practical, Host-supervised delegation.
-Delegation mechanisms and constraints continue to evolve through review and use.
-Product release status is separate from each adapter's maturity in the support matrix.
+> **0.3.9 Release source candidate**. `v0.3.9` is not released. The [Codex recovery and metrics fixes](CHANGELOG.md) are in this source tree only.
 
-- Source package metadata: **0.3.8**.
-- Release target: **v0.3.8**.
+- Latest published release: **v0.3.8**.
 - Support: `codex-codex` is `public-preview`; `codex-pi` remains
   `experimental` and inactive; `codex-cursor` is source-included,
   `experimental`, and inactive at the root Plugin. WorkBuddy and WorkBuddy AI
@@ -81,13 +78,8 @@ is not yet claimed.
 
 ## Five-minute start with the v0.3.8 release
 
-Use the versioned `v0.3.8` tag for a reproducible release installation.
-Confirm the [GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8)
-is available before installing; package metadata or a PR alone is not publication.
-
 Before installing, confirm the [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) is visible.
-If unavailable, stop these installation steps and use [v0.3.7](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.7) instead.
-These versioned instructions are not a publication announcement.
+If the official release is unavailable, stop before cloning or installing.
 
 Give a coordinating Codex instance this prompt:
 
@@ -129,7 +121,7 @@ documentation file.
 
 ## Install the versioned release
 
-Before running this block, confirm the official [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) is visible. If it is unavailable, stop and use [v0.3.7](https://github.com/echopath-labs/relaypact/tree/v0.3.7). A tag alone does not satisfy this precondition.
+Before running this block, confirm the official [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) is visible. Stop if the official release is unavailable.
 
 The installation target is `v0.3.8`:
 
