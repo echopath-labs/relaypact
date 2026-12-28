@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { archiveAndCleanupTerminalTask, recordTerminalDecision } from "../packages/host-codex/src/actions.mjs";
 import { executeCodexDelegation, loadCodexDelegation, prepareCodexDelegation } from "../packages/adapter-codex-codex/src/controller.mjs";
 import { buildHostReviewPacket, extractAggregateMetrics, persistPendingReview } from "../packages/host-codex/src/review.mjs";
-import { authorizeCorrection, readTaskState, transitionTaskState, validateTaskState } from "../packages/executor-codex/src/state.mjs";
+import { authorizeCorrection, readTaskState, recordWorkerResult, transitionTaskState, validateTaskState } from "../packages/executor-codex/src/state.mjs";
 import { snapshotGitIndex } from "../packages/core/src/git.mjs";
 import { createSignedStateStore } from "../packages/core/src/signed-state.mjs";
 import { createGitRepository, makeEnvelope } from "./helpers.mjs";
@@ -636,7 +636,7 @@ test("acceptance refuses a tampered review packet", async () => {
   );
 });
 
-test("acceptance refuses an old review after correction authorization", async () => {
+test("acceptance refuses an old review even if a correction returns the identical result", async () => {
   const fixture = await executeFixture();
   await writeFile(path.join(fixture.prepared.capsule.capsuleRoot, "allowed.txt"), "reviewed change\n");
   const review = await buildHostReviewPacket(fixture.prepared, fixture.execution);
@@ -652,6 +652,9 @@ test("acceptance refuses an old review after correction authorization", async ()
     recordTerminalDecision(fixture.prepared, review, "accept", "desktop-host-1"),
     (error) => error.code === "stale_review"
   );
+  await transitionTaskState(fixture.prepared.statePath, "running");
+  await recordWorkerResult(fixture.prepared.statePath, { threadId: state.executorThreadId, result: completed });
+  await assert.rejects(recordTerminalDecision(fixture.prepared, review, "accept", "desktop-host-1"), { code: "stale_review" });
 });
 
 test("acceptance recomputes eligibility instead of trusting a rehashed packet", async () => {

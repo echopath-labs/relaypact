@@ -809,7 +809,12 @@ export async function verifySourceUnchanged(repository, capsule) {
   };
 }
 
-export async function cleanupCapsule(capsule, repository) {
+function quarantinePath(capsule, cleanupId) {
+  if (!/^[a-f0-9-]{36}$/u.test(cleanupId)) throw new DelegationError("cleanup_refused", "Invalid cleanup identity.");
+  return `${capsule.taskRoot}.cleanup-${cleanupId}`;
+}
+
+export async function cleanupCapsule(capsule, repository, cleanupId = randomUUID()) {
   const rootInfo = await lstat(capsule.taskRoot).catch(() => null);
   if (
     !rootInfo?.isDirectory() || rootInfo.isSymbolicLink() ||
@@ -831,17 +836,35 @@ export async function cleanupCapsule(capsule, repository) {
   ) {
     throw new DelegationError("cleanup_refused", "Capsule marker does not match the requested task.");
   }
+  const quarantineRoot = quarantinePath(capsule, cleanupId);
+  if (await existsForCleanup(quarantineRoot)) {
+    throw new DelegationError("cleanup_refused", "Cleanup quarantine is invalid or already occupied.");
+  }
   if (capsule.mode === "trusted-worktree") {
-    await checkedGit(["worktree", "remove", "--force", capsule.capsuleRoot], repository.gitRoot);
+    // An interrupted cleanup may already have removed both worktree and registration.
+    if (await existsForCleanup(capsule.capsuleRoot) || await existsForCleanup(capsule.gitControl.gitDir)) {
+      await checkedGit(["worktree", "remove", "--force", capsule.capsuleRoot], repository.gitRoot);
+    }
   }
   const beforeQuarantine = await lstat(capsule.taskRoot).catch(() => null);
   if (!beforeQuarantine?.isDirectory() || beforeQuarantine.dev !== rootInfo.dev || beforeQuarantine.ino !== rootInfo.ino) {
     throw new DelegationError("cleanup_refused", "Task root changed before cleanup quarantine.");
   }
-  const quarantineRoot = `${capsule.taskRoot}.cleanup-${randomUUID()}`;
   await rename(capsule.taskRoot, quarantineRoot);
+  await removeQuarantinedCapsule(capsule, cleanupId);
+}
+
+async function existsForCleanup(file) {
+  try { return await lstat(file); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+}
+
+export async function removeQuarantinedCapsule(capsule, cleanupId) {
+  const quarantineRoot = quarantinePath(capsule, cleanupId);
+  const rootInfo = capsule.taskRootIdentity;
   const quarantined = await lstat(quarantineRoot);
-  if (!quarantined.isDirectory() || quarantined.dev !== rootInfo.dev || quarantined.ino !== rootInfo.ino) {
+  if (!quarantined.isDirectory() || quarantined.dev !== rootInfo.dev || quarantined.ino !== rootInfo.ino ||
+      await realpath(quarantineRoot) !== quarantineRoot || await existsForCleanup(capsule.taskRoot)) {
     throw new DelegationError("cleanup_refused", "Task root identity changed during cleanup quarantine.");
   }
   await rm(quarantineRoot, { recursive: true, force: true });
