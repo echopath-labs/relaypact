@@ -4,16 +4,28 @@ All notable public changes to RelayPact are recorded here.
 
 ## [Unreleased]
 
-## [0.3.9] - Unreleased - Release
+## [0.3.9] - 2026-12-28 - Release
 
 ### Fixed
 
-- Keep Codex reviews pending on invalid archive destinations. A retry after
-  a recorded decision can finish the original archive and task cleanup.
-- Explain when a Codex decision remains pending, when the original command
-  can resume archival or cleanup, and when conflicting evidence needs review.
-- Preserve current-attempt Codex event counts, worker duration and reported
-  token counts in the terminal review, including measured zeroes.
+- Check the Codex archive destination before recording a decision. An invalid
+  directory leaves the review pending. After a recorded decision, the original
+  command can finish archiving and cleanup without running the worker again.
+- Distinguish a pending review, an interrupted archive or cleanup, an unknown
+  decision status and conflicting evidence. See the [recovery table](docs/manual-configuration.md#retry-an-interrupted-codex-decision)
+  before retrying `accept`, `reject` or `abandon`.
+- Check the remaining review packet and patch during staging, receipt recovery
+  and quarantine cleanup. If the evidence conflicts, stop and preserve it for
+  inspection. A retry can finish a partial cleanup when the evidence matches.
+- Preserve event counts, worker duration and reported token usage for the
+  current attempt across review reloads and archival. Corrections replace
+  previous measurements. Measured zeroes remain distinct from missing values.
+
+### Compatibility
+
+Older tasks without signed recovery evidence still require manual review.
+Missing measurements remain `unavailable`. Acceptance leaves the patch unapplied.
+Codex-to-Codex stays in public preview. Experimental routes are unchanged.
 
 ## [0.3.8] - 2026-10-27 - Release
 
@@ -366,3 +378,5 @@ All notable public changes to RelayPact are recorded here.
 [0.3.7]: https://github.com/echopath-labs/relaypact/compare/v0.3.6...v0.3.7
 
 [0.3.8]: https://github.com/echopath-labs/relaypact/compare/v0.3.7...v0.3.8
+
+[0.3.9]: https://github.com/echopath-labs/relaypact/compare/v0.3.8...v0.3.9

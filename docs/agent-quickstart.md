@@ -6,16 +6,11 @@ This guide takes a clean Git repository from installation to one bounded,
 reviewable Codex-to-Codex candidate. RelayPact uses an independent `codex exec`
 from the existing Codex CLI; there is no second executor package.
 
-RelayPact's shared purpose is to guide the Host's delegation and acceptance.
-This tutorial covers the v0.3.8 Codex capsule tooling. Its
-[Host guidance](../skills/relaypact/SKILL.md) separates common responsibilities
-from CLI setup.
-The candidate in this tutorial remains unapplied until a later authorized action.
+The [Host guidance](../skills/relaypact/SKILL.md) explains who can approve a
+decision. The candidate patch stays separate until you authorize application.
 
-> **0.3.9 Release source candidate**. `v0.3.9` is not released. This guide installs v0.3.8, which predates the Codex archive recovery and metrics fixes.
-
-- This guide targets `v0.3.8`; `v0.1.2` and `v0.1.1` remain available.
-- This guide installs the versioned tag and verifies its peeled commit SHA.
+- This guide targets `v0.3.9`. Use the corresponding historical guides for
+  older versions such as `v0.1.2` and `v0.1.1`.
 - Pi is experimental and inactive; it is not installed, loaded, or used here.
 
 For exact CLI and JSON fields, use the
@@ -36,41 +31,63 @@ Codex Desktop alone does not prove that the CLI or `codex exec` is available.
 The independent worker makes a separate model request and may consume additional
 quota or cost.
 
-## Minute 1: install and verify the v0.3.8 release
+## Minute 1: install and verify v0.3.9
 
-Before installing, confirm the [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) is visible.
-If the official release is unavailable, stop before cloning or installing.
+Before cloning, open the official [v0.3.9 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9).
+If it is missing, a draft or a prerelease, stop. Keep your existing installation
+or follow the [v0.3.8 instructions](https://github.com/echopath-labs/relaypact/blob/v0.3.8/README.md).
 
-Give the coordinating Codex instance this prompt:
+Already installed the verified version from the README? Continue at Minute 2.
+Otherwise choose either the prompt or the commands.
 
 ```text
-Clone the versioned v0.3.8 release tag from
-https://github.com/echopath-labs/relaypact into a local tools directory outside
-my target repository. Record the exact checkout commit SHA and verify it against
-the peeled v0.3.8 tag commit. Verify package.json and plugin.json both report 0.3.8; read README.md
-and the nearest AGENTS.md; verify Node.js 20+, Git, Codex CLI 0.147.0+, and
-`codex exec --help`. Install the root Plugin through its local marketplace.
-Without reading credentials, contacting a provider, or starting a worker, run
-the installed Skill-local `support` and `doctor` commands. Report the exact
-commit, versions, Plugin and Skill discovery, Codex-to-Codex readiness, and any
-remaining setup. Do not accept, apply, commit, push, tag, publish, release, or
-deploy anything.
+Check https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9 first.
+Stop unless the official v0.3.9 Release is public and marked as a regular release.
+Check Node.js 20+, Git, Codex CLI 0.147.0+ and codex exec --help.
+Clone the v0.3.9 tag from https://github.com/echopath-labs/relaypact into a new
+tools directory outside the target repository. Read README.md and the nearest
+AGENTS.md. Require an annotated tag, HEAD equal to the peeled v0.3.9 commit SHA
+and version 0.3.9 in both package.json and plugin.json. Stop on any mismatch.
+Install the root Plugin from its local marketplace. Run the installed Skill's
+support and doctor commands. Report the exact commit, versions, Plugin and Skill
+discovery, Codex-to-Codex readiness and any remaining setup. Do not replace an
+existing installation, read credentials, contact a model provider, start a
+worker, change my project, commit, push or publish.
 ```
 
-The equivalent release commands are:
+For a fresh install, run this block once in a tools directory outside your
+project. It checks the public GitHub API without credentials, verifies the
+annotated tag and both manifests, then registers the plugin. If a check
+fails, stop. For an existing installation, follow the [upgrade steps](manual-configuration.md#upgrade-or-replace-an-installation).
 
 ```bash
-set -e
-git clone --branch v0.3.8 --depth 1 \
-  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.8
-checkout_commit="$(git -C relaypact-v0.3.8 rev-parse HEAD)"
-release_commit="$(git -C relaypact-v0.3.8 rev-parse 'v0.3.8^{}')"
+(
+set -eu
+node --input-type=module <<'NODE'
+const response = await fetch("https://api.github.com/repos/echopath-labs/relaypact/releases/tags/v0.3.9", {
+  redirect: "error", signal: AbortSignal.timeout(15000)
+})
+if (!response.ok) throw new Error("Cannot verify the v0.3.9 Release")
+const release = await response.json()
+if (release.tag_name !== "v0.3.9" || release.draft !== false ||
+    release.prerelease !== false || !release.published_at) {
+  throw new Error("Expected a public v0.3.9 Release")
+}
+NODE
+git clone --branch v0.3.9 --depth 1 \
+  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.9
+test "$(git -C relaypact-v0.3.9 cat-file -t refs/tags/v0.3.9)" = tag
+test "$(git -C relaypact-v0.3.9 rev-parse --abbrev-ref HEAD)" = HEAD
+checkout_commit="$(git -C relaypact-v0.3.9 rev-parse HEAD)"
+release_commit="$(git -C relaypact-v0.3.9 rev-parse 'v0.3.9^{}')"
 test "$checkout_commit" = "$release_commit"
-cd relaypact-v0.3.8
-node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.8"||q.version!==p.version) process.exit(1)'
+printf 'RelayPact v0.3.9 %s\n' "$checkout_commit"
+cd relaypact-v0.3.9
+node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.9"||q.version!==p.version) process.exit(1)'
 codex plugin marketplace add "$PWD" --json
 codex plugin add relaypact@relaypact-local --json
 codex plugin list --marketplace relaypact-local --json
+)
 ```
 
 An official tag is a version selector, not an independent cryptographic
@@ -152,6 +169,10 @@ Review metrics keep `relaypactPromptBytes`,
 bytes, and provider-reported tokens separate. The RelayPact byte counts are not
 token, quota, cost, hidden-harness, or overhead estimates.
 
+A reloaded review shows the current attempt's event count, duration and
+reported usage. A correction replaces the previous attempt's measurements.
+Treat `unavailable` as missing data. A reported zero is a measurement.
+
 If scope, context, or route authority must change, create a new task. Use a
 same-session correction only for defects inside the original identity and
 authority.
@@ -166,8 +187,13 @@ authority.
 - `apply`: later source mutation after the accepted archive identity and
   current source base are rechecked, with separate approval.
 
-The other terminal choices are `reject` and `abandon`. If the candidate is
-accepted, use a separate prompt:
+The other terminal choices are `reject` and `abandon`. If a decision fails,
+read `error.code` and follow the [recovery table](manual-configuration.md#retry-an-interrupted-codex-decision).
+An interrupted archive can already contain a recorded decision. Keep the
+evidence, avoid rerunning the worker and wait for a verified archive before
+applying any patch.
+
+After acceptance and successful archival, use a separate prompt.
 
 ```text
 This delegation was accepted. Re-read the archived candidate patch and verify

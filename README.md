@@ -11,9 +11,7 @@ invocation and evidence tools for that work.
 The [Host Skill](skills/relaypact/SKILL.md) states those shared requirements;
 its references explain the selected tools only when needed. See
 [eight review cases](examples/host-delegation-cases.md) for concrete expectations.
-Version 0.3.8 includes this guidance and experimental Cursor and WorkBuddy routes.
-General Host wording does not add support for
-other Host products; Codex remains the admitted Host in the support matrix.
+Codex is the admitted Host. Cursor and WorkBuddy are experimental executors.
 
 The default root Plugin route is **Codex → Codex**. RelayPact
 provides the workflow, isolation, evidence, and acceptance controls; execution
@@ -36,9 +34,9 @@ Shell execution and same-session continuation are not admitted. See the
 
 ## Release status
 
-> **0.3.9 Release source candidate**. `v0.3.9` is not released. The [Codex recovery and metrics fixes](CHANGELOG.md) are in this source tree only.
-
-- Latest published release: **v0.3.8**.
+- Release target: **v0.3.9**. Check [release availability](#install-the-versioned-release)
+  before installing. [What changed](#changes-in-v039) covers Codex archive recovery
+  and per-attempt measurements.
 - Support: `codex-codex` is `public-preview`; `codex-pi` remains
   `experimental` and inactive; `codex-cursor` is source-included,
   `experimental`, and inactive at the root Plugin. WorkBuddy and WorkBuddy AI
@@ -76,71 +74,74 @@ and Codex CLI 0.147.0 or later with both `codex --version` and
 for a release only after its exact candidate passes public CI. Windows support
 is not yet claimed.
 
-## Five-minute start with the v0.3.8 release
+## Five-minute start with v0.3.9
 
-Before installing, confirm the [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) is visible.
-If the official release is unavailable, stop before cloning or installing.
+Before cloning, open the official [v0.3.9 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9).
+If it is missing, a draft or a prerelease, stop. Keep your existing installation
+or follow the [v0.3.8 instructions](https://github.com/echopath-labs/relaypact/blob/v0.3.8/README.md).
 
-Give a coordinating Codex instance this prompt:
+Choose the prompt below or [install manually](#install-the-versioned-release).
+For guided setup, send this to the coordinating Codex instance.
 
 ```text
-Clone the versioned v0.3.8 release tag from
-https://github.com/echopath-labs/relaypact into a local tools directory outside
-my target repository. Record the exact checkout commit, verify it against the
-peeled v0.3.8 tag commit, and verify that package.json and plugin.json both
-report 0.3.8.
-Read README.md and the nearest AGENTS.md. Verify Node.js 20 or later, Git,
-Codex CLI 0.147.0 or later, and `codex exec --help`. Install the root Agent
-Plugin through its local marketplace, start no worker, then run the installed
-Skill-local `support` and `doctor` commands. Report the exact checkout commit,
-versions, Plugin and Skill discovery, Codex-to-Codex readiness, and remaining
-setup. Do not read credentials or configure, invoke, accept, apply, commit,
-push, tag, publish, release, or deploy anything.
+Check https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9 first.
+Stop unless the official v0.3.9 Release is public and marked as a regular release.
+Check Node.js 20+, Git, Codex CLI 0.147.0+ and codex exec --help.
+Clone the v0.3.9 tag from https://github.com/echopath-labs/relaypact into a new
+tools directory outside the target repository. Read README.md and the nearest
+AGENTS.md. Require an annotated tag, HEAD equal to the peeled v0.3.9 commit SHA
+and version 0.3.9 in both package.json and plugin.json. Stop on any mismatch.
+Install the root Plugin from its local marketplace. Run the installed Skill's
+support and doctor commands. Report the exact commit, versions, Plugin and Skill
+discovery, Codex-to-Codex readiness and any remaining setup. Do not replace an
+existing installation, read credentials, contact a model provider, start a
+worker, change my project, commit, push or publish.
 ```
-
-The equivalent release commands are:
-
-```bash
-set -e
-git clone --branch v0.3.8 --depth 1 \
-  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.8
-checkout_commit="$(git -C relaypact-v0.3.8 rev-parse HEAD)"
-release_commit="$(git -C relaypact-v0.3.8 rev-parse 'v0.3.8^{}')"
-test "$checkout_commit" = "$release_commit"
-cd relaypact-v0.3.8
-node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.8"||q.version!==p.version) process.exit(1)'
-codex plugin marketplace add "$PWD" --json
-codex plugin add relaypact@relaypact-local --json
-codex plugin list --marketplace relaypact-local --json
-```
-
-Start a new Codex task after installation, then follow the
-[5-minute getting started guide](docs/agent-quickstart.md). It includes a real,
-bounded first delegation that invokes `$relaypact` and creates one reviewable
-documentation file.
 
 ## Install the versioned release
 
-Before running this block, confirm the official [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) is visible. Stop if the official release is unavailable.
+Before cloning, open the official [v0.3.9 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9).
+If it is missing, a draft or a prerelease, stop. Keep your existing installation
+or follow the [v0.3.8 instructions](https://github.com/echopath-labs/relaypact/blob/v0.3.8/README.md).
 
-The installation target is `v0.3.8`:
-
-The previous `v0.1.2`, `v0.1.1` and `v0.1.0` releases remain available for exact
-historical installs.
+For a fresh install, run this block once in a tools directory outside your
+project. It checks the public GitHub API without credentials, verifies the
+annotated tag and both manifests, then registers the plugin. If a check
+fails, stop. For an existing installation, follow the [upgrade steps](docs/manual-configuration.md#upgrade-or-replace-an-installation).
 
 ```bash
-set -e
-git clone --branch v0.3.8 --depth 1 \
-  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.8
-checkout_commit="$(git -C relaypact-v0.3.8 rev-parse HEAD)"
-release_commit="$(git -C relaypact-v0.3.8 rev-parse 'v0.3.8^{}')"
+(
+set -eu
+node --input-type=module <<'NODE'
+const response = await fetch("https://api.github.com/repos/echopath-labs/relaypact/releases/tags/v0.3.9", {
+  redirect: "error", signal: AbortSignal.timeout(15000)
+})
+if (!response.ok) throw new Error("Cannot verify the v0.3.9 Release")
+const release = await response.json()
+if (release.tag_name !== "v0.3.9" || release.draft !== false ||
+    release.prerelease !== false || !release.published_at) {
+  throw new Error("Expected a public v0.3.9 Release")
+}
+NODE
+git clone --branch v0.3.9 --depth 1 \
+  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.9
+test "$(git -C relaypact-v0.3.9 cat-file -t refs/tags/v0.3.9)" = tag
+test "$(git -C relaypact-v0.3.9 rev-parse --abbrev-ref HEAD)" = HEAD
+checkout_commit="$(git -C relaypact-v0.3.9 rev-parse HEAD)"
+release_commit="$(git -C relaypact-v0.3.9 rev-parse 'v0.3.9^{}')"
 test "$checkout_commit" = "$release_commit"
-cd relaypact-v0.3.8
-node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.8"||q.version!==p.version) process.exit(1)'
+printf 'RelayPact v0.3.9 %s\n' "$checkout_commit"
+cd relaypact-v0.3.9
+node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.9"||q.version!==p.version) process.exit(1)'
 codex plugin marketplace add "$PWD" --json
 codex plugin add relaypact@relaypact-local --json
 codex plugin list --marketplace relaypact-local --json
+)
 ```
+
+Start a new Codex task and confirm that `$relaypact` appears. Follow [Minute 2 of the quickstart](docs/agent-quickstart.md#minute-2-start-a-fresh-codex-task)
+to verify `support` and `doctor` before a first delegation. The earlier
+`v0.1.2`, `v0.1.1` and `v0.1.0` tags remain available for historical installs.
 
 An official repository tag is a version selector, **not an independent
 cryptographic guarantee**. Compare a full commit SHA only when it came through
@@ -210,21 +211,19 @@ only supported persistent modes can record a tool terminal decision.
 - [Contribution guide](CONTRIBUTING.md)
 - [NOTICE](NOTICE) and [Apache License 2.0](LICENSE) (`Apache-2.0`)
 
-## Changes in v0.3.8
+## Changes in v0.3.9
 
-- Add optional `--checkpoint-evidence` to explicit Cursor stale abandonment,
-  proving exact auxiliary-ref and reachable loose-object additions while
-  preserving the original review, workspace and Git data.
-- Require a complete signed control baseline; older tasks without it remain
-  blocked. Default stale decisions and filesystem-only retirement keep their
-  existing safety gates.
-- Verify object/queue thresholds and deadline refusal, including termination
-  of a stalled Git probe. The proof deadline is cooperative, not a hard wall-clock
-  bound on the entire command. See [limits and recovery](docs/manual-configuration.md).
-- Preserve experimental route labels; no additional platform or live-agent
-  qualification is implied.
+- An invalid archive destination leaves a Codex review pending. For
+  `archive_pending` or `cleanup_pending`, resolve the storage problem and
+  retry the original decision command. The worker does not run again.
+- If remaining evidence has changed, cleanup stops. Preserve both the
+  private task data and the external archive for inspection.
+- Reloaded reviews and archives retain event counts, worker duration and
+  reported token usage for the current attempt. A correction replaces those
+  measurements. A measured zero stays zero, and missing values stay unavailable.
 
-See the [changelog](CHANGELOG.md) for details and compatibility notes.
+See the [retry instructions](docs/manual-configuration.md#retry-an-interrupted-codex-decision)
+for error codes and older tasks, and the [changelog](CHANGELOG.md) for compatibility notes.
 
 ## Development validation
 

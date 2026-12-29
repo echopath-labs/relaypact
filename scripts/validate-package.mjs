@@ -8,7 +8,7 @@ const CANONICAL_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.
 const PROJECT_NAME = "relaypact";
 const PROJECT_DISPLAY_NAME = "RelayPact";
 const PROJECT_VERSION = "0.3.9";
-const PROJECT_RELEASE_STATE = "candidate";
+const PROJECT_RELEASE_STATE = "versioned";
 const LATEST_PUBLISHED_VERSION = "0.3.8";
 const PROJECT_LICENSE = "Apache-2.0";
 const PROJECT_REPOSITORY = "https://github.com/echopath-labs/relaypact";
@@ -133,6 +133,39 @@ function forbidText(text, fragments, relative, errors) {
   }
 }
 
+// Check the documented sequence as text. Never execute commands from Markdown.
+function checkReleaseInstall(text, relative, errors) {
+  const version = `v${PROJECT_VERSION}`;
+  const clone = `git clone --branch ${version}`;
+  const blocks = [...text.matchAll(/^```bash\r?\n([\s\S]*?)^```\r?$/gmu)]
+    .map((match) => match[1]).filter((block) => block.includes(clone));
+  const steps = [
+    "set -eu",
+    `https://api.github.com/repos/echopath-labs/relaypact/releases/tags/${version}`,
+    "!response.ok", `release.tag_name !== "${version}"`, "release.draft !== false",
+    "release.prerelease !== false", "!release.published_at",
+    clone,
+    `cat-file -t refs/tags/${version})" = tag`,
+    `git -C relaypact-${version} rev-parse HEAD`,
+    `git -C relaypact-${version} rev-parse '${version}^{}'`,
+    'test "$checkout_commit" = "$release_commit"',
+    `cd relaypact-${version}`,
+    `if(p.version!=="${PROJECT_VERSION}"||q.version!==p.version) process.exit(1)`,
+    'codex plugin marketplace add "$PWD"', "codex plugin add relaypact@relaypact-local",
+    "codex plugin list --marketplace relaypact-local"
+  ];
+  const block = blocks[0] ?? "";
+  let previous = -1;
+  for (const step of steps) {
+    const index = block.indexOf(step);
+    if (blocks.length !== 1 || index <= previous) {
+      errors.push(`${relative} must verify the public Release, tag, commit and manifests before plugin registration in one install block.`);
+      return;
+    }
+    previous = index;
+  }
+}
+
 async function validateProjectOnboarding(root, errors) {
   const files = Object.fromEntries(await Promise.all([
     "README.md",
@@ -230,7 +263,7 @@ async function validateProjectOnboarding(root, errors) {
     "reviewed PR before creating the release tag"
   ], "RELEASING.md", errors);
 
-  const candidateOnboardingFiles = [
+  const onboardingFiles = [
     "README.md",
     "README.zh-CN.md",
     "docs/agent-quickstart.md",
@@ -238,7 +271,7 @@ async function validateProjectOnboarding(root, errors) {
     "docs/manual-configuration.md"
   ];
   const installVersion = PROJECT_RELEASE_STATE === "candidate" ? LATEST_PUBLISHED_VERSION : PROJECT_VERSION;
-  for (const relative of candidateOnboardingFiles) {
+  for (const relative of onboardingFiles) {
     requireText(files[relative], [
       `git clone --branch v${installVersion}`,
       `git -C relaypact-v${installVersion} rev-parse 'v${installVersion}^{}'`,
@@ -264,7 +297,7 @@ async function validateProjectOnboarding(root, errors) {
   if (PROJECT_RELEASE_STATE === "candidate") {
     requireText(files["README.md"], [`Latest published release: **v${installVersion}**`], "README.md", errors);
     requireText(files["README.zh-CN.md"], [`最新已发布版本：**v${installVersion}**`], "README.zh-CN.md", errors);
-    for (const relative of candidateOnboardingFiles) {
+    for (const relative of onboardingFiles) {
       requireText(files[relative], [`${PROJECT_VERSION} Release source candidate`, `v${LATEST_PUBLISHED_VERSION}`], relative, errors);
       forbidText(files[relative], [
         `git clone --branch v${PROJECT_VERSION}`,
@@ -287,8 +320,11 @@ async function validateProjectOnboarding(root, errors) {
   } else if (PROJECT_RELEASE_STATE === "versioned") {
     requireText(files["README.md"], [`Release target: **v${PROJECT_VERSION}**`], "README.md", errors);
     requireText(files["README.zh-CN.md"], [`安装目标版本：**v${PROJECT_VERSION}**`], "README.zh-CN.md", errors);
-    for (const relative of candidateOnboardingFiles) {
+    for (const relative of onboardingFiles) {
       const text = files[relative] ?? "";
+      checkReleaseInstall(text, relative, errors);
+      const fallback = relative.endsWith(".zh-CN.md") ? "README.zh-CN.md" : "README.md";
+      requireText(text, [`${PROJECT_REPOSITORY}/blob/v${LATEST_PUBLISHED_VERSION}/${fallback}`], relative, errors);
       if (/unreleased|not a published\s+release|does not include these candidate changes|not part of the v[\d.]+ installation|only in reviewed source|尚未发布|尚未包含|不包含在下文安装|不包含这些候选改动/iu.test(text)) {
         errors.push(`${relative} must not retain candidate-only release status.`);
       }
