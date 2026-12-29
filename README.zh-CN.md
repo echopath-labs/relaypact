@@ -8,8 +8,7 @@ RelayPact 给 Host Agent（甲方）一套稳定的委派与验收参考。Host 
 
 [Host Skill](skills/relaypact/SKILL.md) 说明这些通用要求，具体工具参考按需读取。
 [八个审查案例](examples/host-delegation-cases.md) 给出可观察的行为预期。
-0.3.8 包含这份规约及实验性 Cursor、WorkBuddy 路线。通用 Host 措辞不代表新增
-其他 Host 产品支持；支持矩阵中接纳的 Host 仍为 Codex。
+当前支持的 Host 是 Codex。Cursor 和 WorkBuddy 仍为实验性执行器。
 
 根 Plugin 的默认路线是 **Codex → Codex**。RelayPact 提供流程、
 隔离、证据和验收约束；真正执行任务的是用户现有 Codex CLI 中的独立
@@ -32,9 +31,8 @@ RelayPact 会在发送任务前检查该 ID，并作为唯一 `--model` 参数�
 
 ## 发布状态
 
-> **0.3.9 Release source candidate**（候选源码）。`v0.3.9` 尚未发布。[Codex 归档恢复和执行指标修复](CHANGELOG.md) 仅包含在这份候选源码中。
-
-- 最新已发布版本：**v0.3.8**。
+- 安装目标版本：**v0.3.9**。安装前请[确认正式发布页可见](#安装目标版本)。
+  [本版变更](#v039-变更)涵盖 Codex 归档恢复和本轮执行指标。
 - 支持状态：`codex-codex` 是 `public-preview`；`codex-pi` 保持
   `experimental`、inactive；`codex-cursor` 已包含源码，但仍是
   `experimental`，且不在根 Plugin 中激活。WorkBuddy 两版同样为显式选择的实验性乙方。
@@ -62,66 +60,70 @@ Node.js 20 或更高版本、Git、Codex CLI 0.147.0 或更高版本，并且
 某个版本的精确候选通过公开 CI 后才声明该版本通过 Ubuntu 验证。暂不声明支持
 Windows。
 
-## 用 v0.3.8 release 在五分钟内开始
+## 用 v0.3.9 在五分钟内开始
 
-安装前必须确认 [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) 已可见。
-若官方发布页不可用，请停止克隆与安装。
+克隆前先查看官方 [v0.3.9 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9)。
+若页面不可见、仍是草稿或标为预发布，请停止安装。保留现有安装，或使用
+[v0.3.8 的安装说明](https://github.com/echopath-labs/relaypact/blob/v0.3.8/README.zh-CN.md)。
 
-把下面的提示词交给一个协调 Codex：
+可将下面的提示词交给协调任务的 Codex，也可以选择[手动安装](#安装目标版本)。两种方式任选一种。
 
 ```text
-请把 https://github.com/echopath-labs/relaypact 的版本化 v0.3.8 release tag
-克隆到目标仓库之外的本地工具目录。记录精确 checkout commit，将它与 peel 后的
-v0.3.8 tag commit 做精确比较，并确认 package.json 和 plugin.json 都报告 0.3.8。
-读取 README.md 与最近的 AGENTS.md。验证 Node.js 20 或更高版本、Git、
-Codex CLI 0.147.0 或更高版本和 `codex exec --help`。通过 local marketplace
-安装根 Agent Plugin，不启动 worker，然后运行安装后 Skill-local 的 `support`
-和 `doctor`。报告精确 checkout commit、版本、Plugin 与 Skill discovery、
-Codex-to-Codex readiness 和剩余配置。不要读取凭据，也不要配置、调用、accept、
-apply、commit、push、tag、publish、release 或 deploy 任何内容。
+先核对 https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9 。
+只有在官方 v0.3.9 正式发布页公开可见时才继续。检查 Node.js 20 或更高版本、
+Git、Codex CLI 0.147.0 或更高版本以及 codex exec --help。
+从 https://github.com/echopath-labs/relaypact 克隆 v0.3.9 标签到目标仓库之外的
+新工具目录。读取 README.md 和最近的 AGENTS.md。确认标签是附注标签，
+HEAD 等于该标签指向的完整 commit SHA，package.json 和 plugin.json
+的版本均为 0.3.9。任一检查失败都要停止。
+通过本地市场安装根插件，运行已安装 Skill 的 support 和 doctor 命令。
+报告提交、版本、插件与 Skill 的发现结果、Codex-to-Codex 就绪状态及待完成配置。
+请勿替换现有安装、读取凭据、调用模型服务、启动执行器、修改项目、提交、推送或发布。
 ```
-
-等价的 release 命令是：
-
-```bash
-set -e
-git clone --branch v0.3.8 --depth 1 \
-  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.8
-checkout_commit="$(git -C relaypact-v0.3.8 rev-parse HEAD)"
-release_commit="$(git -C relaypact-v0.3.8 rev-parse 'v0.3.8^{}')"
-test "$checkout_commit" = "$release_commit"
-cd relaypact-v0.3.8
-node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.8"||q.version!==p.version) process.exit(1)'
-codex plugin marketplace add "$PWD" --json
-codex plugin add relaypact@relaypact-local --json
-codex plugin list --marketplace relaypact-local --json
-```
-
-安装后新建 Codex 任务，再继续阅读[5 分钟开始使用](docs/agent-quickstart.zh-CN.md)。
-其中包含一个调用 `$relaypact` 的真实、有边界、只创建一个可审查文档文件的
-首次委派。
 
 ## 安装目标版本
 
-执行本节命令前，确认官方 [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) 已可见。若不可见，请停止安装。
+克隆前先查看官方 [v0.3.9 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9)。
+若页面不可见、仍是草稿或标为预发布，请停止安装。保留现有安装，或使用
+[v0.3.8 的安装说明](https://github.com/echopath-labs/relaypact/blob/v0.3.8/README.zh-CN.md)。
 
-安装目标版本是 `v0.3.8`：
-
-此前的 `v0.1.2`、`v0.1.1` 与 `v0.1.0` release 仍可用于精确的历史版本安装。
+首次安装时，在项目之外的工具目录运行一次以下命令。命令会匿名查询 GitHub
+公开 API，核对附注标签和两个版本文件，再注册插件。任何检查失败都请停止。
+已有安装请按[升级步骤](docs/manual-configuration.md#upgrade-or-replace-an-installation)处理。
 
 ```bash
-set -e
-git clone --branch v0.3.8 --depth 1 \
-  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.8
-checkout_commit="$(git -C relaypact-v0.3.8 rev-parse HEAD)"
-release_commit="$(git -C relaypact-v0.3.8 rev-parse 'v0.3.8^{}')"
+(
+set -eu
+node --input-type=module <<'NODE'
+const response = await fetch("https://api.github.com/repos/echopath-labs/relaypact/releases/tags/v0.3.9", {
+  redirect: "error", signal: AbortSignal.timeout(15000)
+})
+if (!response.ok) throw new Error("Cannot verify the v0.3.9 Release")
+const release = await response.json()
+if (release.tag_name !== "v0.3.9" || release.draft !== false ||
+    release.prerelease !== false || !release.published_at) {
+  throw new Error("Expected a public v0.3.9 Release")
+}
+NODE
+git clone --branch v0.3.9 --depth 1 \
+  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.9
+test "$(git -C relaypact-v0.3.9 cat-file -t refs/tags/v0.3.9)" = tag
+test "$(git -C relaypact-v0.3.9 rev-parse --abbrev-ref HEAD)" = HEAD
+checkout_commit="$(git -C relaypact-v0.3.9 rev-parse HEAD)"
+release_commit="$(git -C relaypact-v0.3.9 rev-parse 'v0.3.9^{}')"
 test "$checkout_commit" = "$release_commit"
-cd relaypact-v0.3.8
-node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.8"||q.version!==p.version) process.exit(1)'
+printf 'RelayPact v0.3.9 %s\n' "$checkout_commit"
+cd relaypact-v0.3.9
+node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.9"||q.version!==p.version) process.exit(1)'
 codex plugin marketplace add "$PWD" --json
 codex plugin add relaypact@relaypact-local --json
 codex plugin list --marketplace relaypact-local --json
+)
 ```
+
+安装后新建 Codex 任务，确认可发现 `$relaypact`，再按[开始指南第 2 分钟](docs/agent-quickstart.zh-CN.md#第-2-分钟新建-codex-任务)
+运行 `support` 和 `doctor`，确认就绪后再发起首次委派。
+历史版本 `v0.1.2`、`v0.1.1` 和 `v0.1.0` 仍可按各自标签安装。
 
 官方仓库 tag 只是版本选择器，**不是独立的密码学保证**。只有通过另一个可信渠道
 获得完整 commit SHA 时才做独立精确比对。
@@ -182,18 +184,16 @@ patch，拒绝也不会自动撤销工作区变更。一次性结果在工具层
 - [贡献指南](CONTRIBUTING.md)
 - [NOTICE](NOTICE) 与 [Apache License 2.0](LICENSE)（`Apache-2.0`）
 
-## v0.3.8 变更
+## v0.3.9 变更
 
-- 为显式 Cursor 过期退役增加可选 `--checkpoint-evidence`，证明精确的辅助 ref
-  与可达松散对象新增，保留原评审、工作区及 Git 数据。
-- 必须具有完整签名控制基线；缺少该基线的旧任务仍会拒绝。默认过期决策及
-  仅文件系统漂移的退役继续保留原安全检查。
-- 补齐对象数、队列条目及超时拒绝验证，包括挂起 Git 子进程的回收。
-  证明期限为协作式检查，不保证整个命令在 30 秒内退出；详见
-  [限制与恢复说明](docs/manual-configuration.md)。
-- 保留实验性路线标记，不扩大平台或真实 Agent 的支持声明。
+- 归档目录无效时，Codex 评审仍处于待审状态。遇到 `archive_pending` 或
+  `cleanup_pending`，先解决存储问题，再原样重试决定命令，无需重新执行任务。
+- 如果剩余证据发生变化，清理会停止。请保留任务私有数据和外部归档以供核查。
+- 重新载入评审和归档时，保留本轮事件数、执行耗时和已报告的 token 用量。
+  纠正后采用新一轮数据，实测的零保留为零，缺失值仍显示为不可用。
 
-详情与兼容性说明见 [CHANGELOG](CHANGELOG.md)。
+错误码和旧任务处理见[归档重试说明](docs/manual-configuration.md#retry-an-interrupted-codex-decision)，
+兼容性说明见[变更日志](CHANGELOG.md)。
 
 ## 开发验证
 

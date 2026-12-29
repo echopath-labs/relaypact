@@ -6,14 +6,10 @@
 Codex-to-Codex candidate。RelayPact 使用现有 Codex CLI 中的独立
 `codex exec`，不需要第二个 executor package。
 
-RelayPact 的通用目标是指导 Host 委派与验收。本教程演示安装目标版本的 Codex capsule
-工具流程。v0.3.8 的 [Host 规约](../skills/relaypact/SKILL.md) 区分通用责任与 CLI
-配置。本教程的候选要到后续获得授权的应用步骤才会写入源码。
+[Host 规约](../skills/relaypact/SKILL.md) 说明了谁有权做出验收决定。
+候选补丁需要另行授权才能应用到源码。
 
-> **0.3.9 Release source candidate**（候选源码）。`v0.3.9` 尚未发布。本指南安装的 v0.3.8 暂不包含 Codex 归档恢复和执行指标修复。
-
-- 本指南面向 `v0.3.8`；`v0.1.2` 与 `v0.1.1` 仍可使用。
-- 本指南安装版本化 tag，并验证 peel 后的 commit SHA。
+- 本指南面向 `v0.3.9`。安装 `v0.1.2`、`v0.1.1` 等历史版本时，请查阅对应版本的说明。
 - Pi 是 experimental、inactive；本流程不会安装、加载或调用它。
 
 精确 CLI 与 JSON 字段见[手工配置参考](manual-configuration.md)。
@@ -32,39 +28,60 @@ codex exec --help
 仅安装 Codex Desktop 不能证明 CLI 或 `codex exec` 可用。独立 worker 会产生
 独立模型请求，可能额外消耗额度或费用。
 
-## 第 1 分钟：安装并验证 v0.3.8 release
+## 第 1 分钟：安装并验证 v0.3.9
 
-安装前必须确认 [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) 已可见。
-若官方发布页不可用，请停止克隆与安装。
+克隆前先查看官方 [v0.3.9 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9)。
+若页面不可见、仍是草稿或标为预发布，请停止安装。保留现有安装，或使用
+[v0.3.8 的安装说明](https://github.com/echopath-labs/relaypact/blob/v0.3.8/README.zh-CN.md)。
 
-把下面的提示词交给协调 Codex：
+若已按 README 核验并安装此版本，直接进入第 2 分钟。
+否则，在以下两种方式中任选一种。可以向协调任务的 Codex 发送下列提示词。
 
 ```text
-请把 https://github.com/echopath-labs/relaypact 的版本化 v0.3.8 release tag
-克隆到目标仓库之外的本地工具目录。记录精确 checkout commit SHA，并将它与
-peel 后的 v0.3.8 tag commit 做精确比较。确认 package.json 和 plugin.json
-都报告 0.3.8；读取 README.md 和最近的 AGENTS.md；验证 Node.js 20+、Git、
-Codex CLI 0.147.0+ 和 `codex exec --help`。通过 local marketplace 安装根
-Plugin。在不读取凭据、不连接 provider、不启动 worker 的情况下，运行安装后
-Skill-local 的 `support` 和 `doctor`。报告精确 commit、版本、Plugin 与 Skill
-discovery、Codex-to-Codex readiness 和剩余配置。不要 accept、apply、commit、
-push、tag、publish、release 或 deploy。
+先核对 https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9 。
+只有在官方 v0.3.9 正式发布页公开可见时才继续。检查 Node.js 20 或更高版本、
+Git、Codex CLI 0.147.0 或更高版本以及 codex exec --help。
+从 https://github.com/echopath-labs/relaypact 克隆 v0.3.9 标签到目标仓库之外的
+新工具目录。读取 README.md 和最近的 AGENTS.md。确认标签是附注标签，
+HEAD 等于该标签指向的完整 commit SHA，package.json 和 plugin.json
+的版本均为 0.3.9。任一检查失败都要停止。
+通过本地市场安装根插件，运行已安装 Skill 的 support 和 doctor 命令。
+报告提交、版本、插件与 Skill 的发现结果、Codex-to-Codex 就绪状态及待完成配置。
+请勿替换现有安装、读取凭据、调用模型服务、启动执行器、修改项目、提交、推送或发布。
 ```
 
-等价的 release 命令是：
+首次安装时，在项目之外的工具目录运行一次以下命令。命令会匿名查询 GitHub
+公开 API，核对附注标签和两个版本文件，再注册插件。任何检查失败都请停止。
+已有安装请按[升级步骤](manual-configuration.md#upgrade-or-replace-an-installation)处理。
 
 ```bash
-set -e
-git clone --branch v0.3.8 --depth 1 \
-  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.8
-checkout_commit="$(git -C relaypact-v0.3.8 rev-parse HEAD)"
-release_commit="$(git -C relaypact-v0.3.8 rev-parse 'v0.3.8^{}')"
+(
+set -eu
+node --input-type=module <<'NODE'
+const response = await fetch("https://api.github.com/repos/echopath-labs/relaypact/releases/tags/v0.3.9", {
+  redirect: "error", signal: AbortSignal.timeout(15000)
+})
+if (!response.ok) throw new Error("Cannot verify the v0.3.9 Release")
+const release = await response.json()
+if (release.tag_name !== "v0.3.9" || release.draft !== false ||
+    release.prerelease !== false || !release.published_at) {
+  throw new Error("Expected a public v0.3.9 Release")
+}
+NODE
+git clone --branch v0.3.9 --depth 1 \
+  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.9
+test "$(git -C relaypact-v0.3.9 cat-file -t refs/tags/v0.3.9)" = tag
+test "$(git -C relaypact-v0.3.9 rev-parse --abbrev-ref HEAD)" = HEAD
+checkout_commit="$(git -C relaypact-v0.3.9 rev-parse HEAD)"
+release_commit="$(git -C relaypact-v0.3.9 rev-parse 'v0.3.9^{}')"
 test "$checkout_commit" = "$release_commit"
-cd relaypact-v0.3.8
-node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.8"||q.version!==p.version) process.exit(1)'
+printf 'RelayPact v0.3.9 %s\n' "$checkout_commit"
+cd relaypact-v0.3.9
+node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.9"||q.version!==p.version) process.exit(1)'
 codex plugin marketplace add "$PWD" --json
 codex plugin add relaypact@relaypact-local --json
 codex plugin list --marketplace relaypact-local --json
+)
 ```
 
 官方 tag 只是版本选择器，不是独立的密码学保证。如需 dogfood 当前源码，应使用
@@ -141,6 +158,9 @@ Review metrics 会把 `relaypactPromptBytes`、
 字节与 provider token 分开记录。RelayPact 字节数不是 token、额度、费用、隐藏
 harness 或额外开销估算。
 
+重新载入评审后仍可查看本轮事件数、耗时和已报告的用量。纠正后采用新一轮数据。
+`unavailable` 表示缺失，实测的零仍为零。
+
 需要改变 scope、context 或 route authority 时，应创建新任务。Same-session
 correction 只用于原身份和权限范围内的缺陷。
 
@@ -153,8 +173,10 @@ correction 只用于原身份和权限范围内的缺陷。
 - `apply`：重新核对 accepted archive identity 与当前 source base 后，在另一次
   授权下修改源码。
 
-另外两个终态选择是 `reject` 和 `abandon`。如果 candidate 已 accept，使用
-单独提示词：
+另外两个终态选择是 `reject` 和 `abandon`。决定命令失败时，请查看 `error.code`
+并按[恢复表](manual-configuration.md#retry-an-interrupted-codex-decision)处理。
+归档中断时，决定可能已经写入。保留证据，避免重新运行执行器。
+只有验收完成且归档核验通过后，才使用下面的独立提示词。
 
 ```text
 本次委派已经 accept。请重新读取归档 candidate patch，确认它的 evidence identity

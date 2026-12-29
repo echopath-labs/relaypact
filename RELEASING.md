@@ -1,8 +1,8 @@
 # Release Checklist
 
-This checklist prepares the `0.3.9` GitHub Release candidate for review. It
-does not authorize a commit, remote change, push, tag, GitHub release, npm
-publish, or deployment.
+Use this checklist to verify the 0.3.9 documentation, candidate tree and
+distribution. Obtain explicit authorization for each Git or release action.
+The package remains private on npm.
 
 ## Candidate Validation
 
@@ -40,55 +40,45 @@ the exact SPDX identifier `Apache-2.0`. License drift is a release blocker.
 
 ## 0.3.9 release-time documentation closeout
 
-The checked-in state is a 0.3.9 source candidate. The release date is intentionally unset.
-The package and plugin metadata report 0.3.9. Keep v0.3.8 as the installation
-and security support target until the official release is available.
-Merge the reviewed preparation PR before closing out the release documents.
-Then merge the reviewed release-documentation PR before tagging its verified main
-commit. Release metadata describes that version; installation still requires a
-visible official tag and GitHub Release.
+The checked-in metadata describes 0.3.9 Release, dated 2026-12-28.
+This is the human-approved release date for the changelog. Confirm actual
+availability on the [official v0.3.9 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9).
+Until the regular release is public and the annotated tag is verifiable,
+keep [v0.3.8](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8)
+as the installation and support fallback. If a tag exists without the Release,
+stop the v0.3.9 installation. Never substitute a checkout of `main`.
 
-1. Start a clean release branch from the then-current live main. Confirm the
-   exact repository is echopath-labs/relaypact and record the reviewed candidate
-   commit/tree and the complete diff from that main baseline.
-2. Confirm the authenticated GitHub identity is exactly chasechou007.
-3. Obtain the human-approved release date and explicit authorization for the
-   final commit, branch push/review, annotated tag, GitHub Release and main
-   integration. Preparation alone does not grant these operations.
-4. Prepare one scoped versioned-documentation commit:
-   - Set PROJECT_RELEASE_STATE in scripts/validate-package.mjs to versioned;
-     keep PROJECT_VERSION at 0.3.9 and LATEST_PUBLISHED_VERSION at 0.3.8.
-   - Update README.md, README.zh-CN.md, docs/agent-quickstart.md,
-     docs/agent-quickstart.zh-CN.md and docs/manual-configuration.md to name
-     v0.3.9 as the installation target, require a visible official GitHub Release
-     before running install commands, and verify the peeled
-     v0.3.9^{} commit. Remove the candidate notices about Codex recovery and
-     metrics. Retain historical notes about older tasks.
-   - Date the 0.3.9 changelog entry and add its comparison link.
-   - Versioned documentation is not a publication announcement. Do not label
-     v0.3.9 as latest published before the remote tag and Release exist.
-     If publication fails after merge, installation must stop at the Release
-     availability precondition; the previous v0.3.8 remains the fallback.
-   - Update this checklist's current-state paragraph and version-sensitive
-     validation fixtures so the release itself does not retain a stale
-     candidate-state description. Keep route status and known limits accurate.
-5. Validate the exact final commit: full candidate checks above, allowlist,
-   privacy/history, ordinary source-backed review, and no-object-sharing clean
-   clone with isolated Plugin discovery. Inspect the final package contents.
-   Run the required Validate CI on the final release-documentation PR. Merge the
-   reviewed PR before creating the release tag, then verify the merged main tree
-   matches the reviewed content and its post-merge CI passes. Earlier main CI is
-   not final release-candidate CI.
-6. Under the explicit remote authorization, create the annotated v0.3.9 tag at
-   that verified merged main commit, push only the approved tag and create an
-   ordinary GitHub Release. Verify the peeled tag and the visible GitHub Release.
-7. Recheck main, tag identity, Release visibility, bilingual links and install
-   commands. Record the resulting commit identities and post-integration CI.
-
-If authority, date, identity, validation or remote state is missing or
-mismatched, stop the affected publication action and preserve the local
-candidate for review. After publication, never rewrite the tag; use a separately
-authorized withdrawal or corrected version. Do not discard unrelated work.
+1. Verify `chasechou007` and the exact repository `echopath-labs/relaypact`.
+   Start from the current `main`. Record the base, reviewed tree and full diff.
+   Confirm the release date, scope and authority again if the schedule changes.
+2. Review the single versioned-documentation change. In
+   `scripts/validate-package.mjs`, keep `PROJECT_VERSION` at `0.3.9`,
+   `PROJECT_RELEASE_STATE` at `versioned` and `LATEST_PUBLISHED_VERSION`
+   at `0.3.8` for the comparison and fallback. Check the changelog date and
+   [version comparison](https://github.com/echopath-labs/relaypact/compare/v0.3.8...v0.3.9).
+   The comparison resolves only after the new tag exists.
+3. Check both README and quickstart languages and the manual. Every install
+   path must check the official Release first. Verify the annotated tag,
+   the peeled `v0.3.9^{}` commit, and matching package and plugin versions
+   before registration. Preserve older-task limits and the previous version's
+   installation path. The release notes must explain what to preserve if
+   retrying a Codex decision fails.
+4. With approval to commit, push and open the documentation PR, validate the
+   exact commit using all candidate checks above. Inspect the public inventory,
+   retained history, package, security review and independent clean clone.
+   Require successful Validate CI for this PR and resolve review discussions.
+   Earlier CI on the preparation series covers a different tree.
+5. Obtain approval to merge the reviewed PR before creating the release tag.
+   Verify the merged `main` tree matches the reviewed tree, its own Validate
+   run passed, and the manual gates below hold. Record the exact commit.
+6. Only with explicit authorization for the tag and GitHub Release, create
+   the annotated `v0.3.9` tag at that commit and push only that tag. Verify
+   its peeled commit before creating a regular GitHub Release. If either
+   step fails, keep the previous installation guidance available and check
+   remote state before any retry. Never move an existing release tag.
+7. Verify public visibility, release archive, tag object, peeled commit,
+   comparison link, both languages and installation from a fresh directory.
+   Record the results and CI identities in the private release evidence.
 
 ## Manual GitHub Gates
 
@@ -124,9 +114,10 @@ separate design, package-metadata review, provenance plan, and human approval.
 
 ## Rollback
 
-Before publication, revert the candidate on its feature branch. After
-publication, preserve the public history and either withdraw the
-release or publish a corrected version. Never rewrite a released tag silently.
+Before publication, stop distribution and preserve the reviewed candidate.
+If a correction is needed after merge, use a separately approved PR. After
+publication, preserve public history and obtain approval for withdrawal or
+a corrected release. Never rewrite a released tag.
 
 Tag rules protect Git refs, not administrators' ability to change repository
 settings or edit Release notes. Record the peeled commit and annotated tag object

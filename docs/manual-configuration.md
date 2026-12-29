@@ -8,8 +8,8 @@ does not authorize broader access or automatic patch application.
 
 The [Host Skill](../skills/relaypact/SKILL.md) defines the shared delegation and
 review requirements. Read this manual when using the CLI tools, whose schemas
-and lifecycle constraints remain required. Version 0.3.8 includes the shared
-Host guidance and the experimental Cursor adapter.
+and lifecycle constraints remain required. This edition covers the v0.3.9
+Codex recovery procedure and per-attempt measurements.
 
 ## Execution exit codes since v0.3.1
 
@@ -61,62 +61,78 @@ codex exec --help
 
 ## Release state and version verification
 
-> **0.3.9 Release source candidate**. `v0.3.9` is not released. The Codex retry procedure, signed completion receipts and per-attempt metrics described below require the candidate source. They are unavailable in the v0.3.8 installation.
+The installation target is `v0.3.9`. A version in a manifest or changelog
+alone cannot establish that a release is available.
 
-The installation target is `v0.3.8`. Package and Plugin version fields
-alone are not release identity; verify the official tag's peeled commit.
+Before cloning, open the official [v0.3.9 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.9).
+If it is missing, a draft or a prerelease, stop. Keep your existing installation
+or follow the [v0.3.8 instructions](https://github.com/echopath-labs/relaypact/blob/v0.3.8/README.md).
 
-Before installing, confirm the [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8) is visible.
-If the official release is unavailable, stop before cloning or installing.
-
-Install and verify the target release only after confirming its availability:
+For a fresh install, run this block once in a tools directory outside your
+project. It checks the public GitHub API without credentials, verifies the
+annotated tag and both manifests, then registers the plugin. If a check
+fails, stop. For an existing installation, follow the [upgrade steps](#upgrade-or-replace-an-installation).
 
 ```bash
-set -e
-git clone --branch v0.3.8 --depth 1 \
-  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.8
-checkout_commit="$(git -C relaypact-v0.3.8 rev-parse HEAD)"
-release_commit="$(git -C relaypact-v0.3.8 rev-parse 'v0.3.8^{}')"
+(
+set -eu
+node --input-type=module <<'NODE'
+const response = await fetch("https://api.github.com/repos/echopath-labs/relaypact/releases/tags/v0.3.9", {
+  redirect: "error", signal: AbortSignal.timeout(15000)
+})
+if (!response.ok) throw new Error("Cannot verify the v0.3.9 Release")
+const release = await response.json()
+if (release.tag_name !== "v0.3.9" || release.draft !== false ||
+    release.prerelease !== false || !release.published_at) {
+  throw new Error("Expected a public v0.3.9 Release")
+}
+NODE
+git clone --branch v0.3.9 --depth 1 \
+  https://github.com/echopath-labs/relaypact.git relaypact-v0.3.9
+test "$(git -C relaypact-v0.3.9 cat-file -t refs/tags/v0.3.9)" = tag
+test "$(git -C relaypact-v0.3.9 rev-parse --abbrev-ref HEAD)" = HEAD
+checkout_commit="$(git -C relaypact-v0.3.9 rev-parse HEAD)"
+release_commit="$(git -C relaypact-v0.3.9 rev-parse 'v0.3.9^{}')"
 test "$checkout_commit" = "$release_commit"
-cd relaypact-v0.3.8
-node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.8"||q.version!==p.version) process.exit(1)'
+printf 'RelayPact v0.3.9 %s\n' "$checkout_commit"
+cd relaypact-v0.3.9
+node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(p.version!=="0.3.9"||q.version!==p.version) process.exit(1)'
 codex plugin marketplace add "$PWD" --json
 codex plugin add relaypact@relaypact-local --json
 codex plugin list --marketplace relaypact-local --json
+)
 ```
 
-For current-source dogfood, clone the mutable `main` branch, record its exact
-commit, and inspect its aligned source metadata. A mutable branch can differ
-from the tagged release; do not infer release identity from `main`:
+An API error, a timeout or any mismatch stops the command sequence.
+Keep the checkout commit for support. Open a fresh Codex task, confirm that
+`$relaypact` is discoverable, and [check local readiness](#inspect-support).
+
+For current-source dogfood, inspect `main` in a separate directory. Record its
+commit and check the manifests. Keep it separate from the installed release.
 
 ```bash
-set -e
+(
+set -eu
 git clone --branch main --depth 1 \
   https://github.com/echopath-labs/relaypact.git relaypact-current-source
 cd relaypact-current-source
 git rev-parse HEAD
 node -e 'const p=require("./package.json"),q=require("./plugin.json"); if(!p.version||q.version!==p.version) process.exit(1); console.log(p.version)'
-codex plugin marketplace add "$PWD" --json
-codex plugin add relaypact@relaypact-local --json
-codex plugin list --marketplace relaypact-local --json
+)
 ```
 
-This mutable source checkout is a development-source installation, not a reproducible
-release installation. If an organization supplies a full commit SHA through a separate trusted channel,
-compare it exactly with `git rev-parse HEAD` before Plugin registration.
-
-Earlier published releases remain available; this historical example uses `v0.1.0`:
+To inspect the historical [v0.1.0 Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.1.0),
+check its release page first. This example only verifies a checkout.
 
 ```bash
+(
+set -eu
 git clone --branch v0.1.0 --depth 1 \
   https://github.com/echopath-labs/relaypact.git relaypact-v0.1.0
 checkout_commit="$(git -C relaypact-v0.1.0 rev-parse HEAD)"
 release_commit="$(git -C relaypact-v0.1.0 rev-parse 'v0.1.0^{}')"
 test "$checkout_commit" = "$release_commit"
-cd relaypact-v0.1.0
-codex plugin marketplace add "$PWD" --json
-codex plugin add relaypact@relaypact-local --json
-codex plugin list --marketplace relaypact-local --json
+)
 ```
 
 An official repository tag is a version selector, not an independent cryptographic guarantee.
@@ -409,12 +425,14 @@ new source into a separate tools directory, record its exact commit, verify
 aligned package/Plugin versions, remove and re-add the local Plugin, then start
 a new Codex task and rerun `support` plus `doctor`.
 
-For a published release, first confirm the desired tag exists in the official
-repository. Clone it into a separate tools directory and require
-`git rev-parse HEAD` to equal the peeled tag commit. A shallow annotated-tag
-clone can print a warning while peeling; command success and object identity,
-not warning text, determine success. If a separately trusted full commit SHA is
-available, compare it exactly and stop before installation on mismatch.
+For a versioned upgrade, check the [official release and tag](#release-state-and-version-verification)
+first. Use a separate tools directory. Run the installation block above
+without the three `codex plugin` lines, keeping the final `)`. This verifies
+the checkout and both manifests before changing the current registration.
+If you have a trusted full commit SHA, compare it with the printed commit.
+Stop on any mismatch. Finish active tasks before [removing the old registration](#uninstall).
+From the verified new checkout, run the three `codex plugin` commands above.
+Start a fresh Codex task, then repeat `support` and `doctor`.
 
 The Codex `marketplace upgrade` command refreshes Git-backed marketplaces; it
 does not convert a local source or tag checkout automatically.
@@ -430,10 +448,14 @@ original verified installation where possible, preserve evidence, and prepare
 new tasks after upgrading. Never bypass a lifecycle or evidence refusal.
 Tasks prepared by v0.1.1 lack the semantic Git index baseline introduced in
 v0.1.2 and remain ineligible for migration or terminal decisions under newer
-versions. To roll back the installation, remove its Plugin/marketplace
-registration and reinstall the verified `v0.1.2` tag in a separate tools
-directory. Cursor tasks cannot be resumed by that older release. Rollback
-does not rewrite task state.
+versions.
+
+If v0.3.9 is unavailable, keep the previous verified installation. To restore
+v0.3.8, check the [v0.3.8 GitHub Release](https://github.com/echopath-labs/relaypact/releases/tag/v0.3.8)
+and follow the [v0.3.8 guide](https://github.com/echopath-labs/relaypact/blob/v0.3.8/README.md)
+in a separate directory. Verify its tag and manifests before replacing any
+registration. Rollback does not migrate task state. Do not use v0.3.8 to
+resume an interrupted v0.3.9 archive or to clean its private evidence.
 
 ## Uninstall
 
